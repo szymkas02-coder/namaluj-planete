@@ -1,0 +1,1095 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planeta</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+    --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11, 11, 11, 0.10);
+    --accent: #2a78d6; --accent-ink: #ffffff; --series: #2a78d6;
+    --serious: #ec835a; --scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+      --grid: #2c2c2a; --axis: #383835; --border: rgba(255, 255, 255, 0.10);
+      --accent: #3987e5; --accent-ink: #0b0b0b; --series: #3987e5; --scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255, 255, 255, 0.10);
+    --accent: #3987e5; --accent-ink: #0b0b0b; --series: #3987e5; --scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--page); color: var(--ink);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 26px; margin: 0 0 2px; }
+  .lead { color: var(--ink-2); margin: 0 0 16px; }
+  /* In the page's order: the map, the controls, the numbers and charts. A phone shows them so;
+     a wide screen puts the controls beside the other two. */
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; grid-template-rows: auto 1fr; gap: 16px; align-items: start; }
+  .layout aside { grid-column: 2; grid-row: 1 / 3; }
+  .layout .charts { grid-column: 1; grid-row: 2; }
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+    .layout aside, .layout .charts { grid-column: 1; grid-row: auto; }
+    #ch-list { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+    #ch-list button { flex: none; }
+  }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .card + .card { margin-top: 16px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .row + .row { margin-top: 8px; }
+  button {
+    font: inherit; color: var(--ink); background: transparent; cursor: pointer;
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 11px;
+  }
+  button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; border: 1px solid var(--border); }
+  .map-wrap { position: relative; }
+  canvas#map { display: block; width: 100%; aspect-ratio: 2 / 1; border-radius: 6px; touch-action: none; cursor: crosshair; image-rendering: pixelated; }
+  .tip {
+    position: absolute; pointer-events: none; background: var(--surface); color: var(--ink);
+    border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 13px;
+    white-space: nowrap; display: none; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  }
+  .legend[hidden] { display: none; }
+  .legend { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--ink-2); flex-wrap: wrap; }
+  .legend .bar { height: 10px; width: 220px; max-width: 60vw; border-radius: 3px; }
+  .legend .ticks { display: flex; justify-content: space-between; width: 220px; max-width: 60vw; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .stat .label { font-size: 13px; color: var(--ink-2); }
+  .stat .value { font-size: 22px; font-weight: 600; }
+  label.slider { display: block; margin-top: 10px; }
+  label.slider .top { display: flex; justify-content: space-between; gap: 8px; }
+  label.slider .val { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .hint { font-size: 13px; color: var(--ink-2); margin: 8px 0 0; }
+  .event {
+    display: none; margin-top: 12px; padding: 10px 12px; border-radius: 8px;
+    border: 1px solid var(--serious); border-left-width: 5px; background: color-mix(in srgb, var(--serious) 10%, var(--surface));
+  }
+  .event strong { display: block; margin-bottom: 2px; }
+  svg#zonal, svg#history { display: block; width: 100%; height: auto; }
+  svg text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  details { margin-top: 16px; }
+  details.more { margin-top: 10px; font-size: 13px; }
+  details.more summary { font-weight: 400; color: var(--ink-2); padding: 4px 0; }
+  #invite { margin: 10px 0 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; margin-top: 8px; }
+  td, th { padding: 2px 10px 2px 0; text-align: right; }
+  th { color: var(--ink-2); font-weight: 600; }
+  .budget { display: grid; grid-template-columns: auto auto; gap: 2px 14px; font-size: 14px; margin-top: 8px; font-variant-numeric: tabular-nums; }
+  .budget span:nth-child(odd) { color: var(--ink-2); }
+  #ch-card { margin-bottom: 16px; }
+  #ch-list button { text-align: left; }
+  .ch-best { display: block; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  #ch-panel { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); max-width: 760px; }
+  #ch-panel p { margin: 0 0 8px; }
+  #ch-levers:empty { display: none; }
+  #ch-levers label.slider { margin-top: 6px; }
+  .ch-nudge { margin: 2px 0 8px; }
+  .ch-nudge button { padding: 2px 9px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  #ch-live { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  #ch-result {
+    margin: 8px 0; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--accent); border-left-width: 5px;
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  }
+  #ch-result.lost { border-color: var(--serious); background: color-mix(in srgb, var(--serious) 10%, var(--surface)); }
+  #ch-hint { margin-top: 8px; font-size: 13px; color: var(--ink-2); }
+  #ch-hint summary { font-weight: 400; }
+  footer { color: var(--ink-2); font-size: 13px; margin-top: 24px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Planeta</h1>
+  <p class="lead">Namaluj planetę, ustaw jej gwiazdę i zobacz, jaki będzie miała klimat.</p>
+
+  <div class="card" id="ch-card">
+    <h2>Wyzwania</h2>
+    <div class="row" id="ch-list" role="group" aria-label="Wyzwania"></div>
+    <p class="hint" id="ch-note">Każdy wynik sprawdza ten sam model, który liczy planetę. Odpowiedzi nie są nigdzie zapisane.</p>
+    <div id="ch-panel" hidden>
+      <p id="ch-goal"></p>
+      <div id="ch-levers"></div>
+      <p id="ch-live" aria-live="off"></p>
+      <div id="ch-result" role="status" hidden></div>
+      <p class="hint" id="ch-answer" hidden></p>
+      <div class="row">
+        <button id="ch-again">Od nowa</button>
+        <button id="ch-ask" hidden>Zapytaj model, gdzie jest granica</button>
+        <button id="ch-end">Zakończ wyzwanie</button>
+      </div>
+      <details id="ch-hint"><summary>Podpowiedź</summary><span id="ch-hint-text"></span></details>
+    </div>
+  </div>
+
+  <div class="layout">
+    <section>
+      <div class="card">
+        <div class="row" style="justify-content: space-between">
+          <div class="row" role="group" aria-label="Widok mapy">
+            <button id="view-surface" aria-pressed="true">Powierzchnia</button>
+            <button id="view-temp" aria-pressed="false">Temperatura</button>
+          </div>
+          <div class="row">
+            <button id="play" class="primary">Start</button>
+            <button id="step-month" aria-pressed="false">Krok: 1 miesiąc</button>
+            <button id="step-year" aria-pressed="true">Krok: 1 rok</button>
+          </div>
+        </div>
+        <div class="map-wrap" style="margin-top: 10px">
+          <canvas id="map" width="720" height="360" aria-label="Mapa planety. Maluj, przeciągając po niej."></canvas>
+          <div class="tip" id="tip"></div>
+        </div>
+        <div class="legend" id="legend-temp" hidden>
+          <span>Temperatura</span>
+          <div>
+            <div class="bar" id="legend-bar"></div>
+            <div class="ticks"><span>-60</span><span>-30</span><span>0</span><span>20</span><span>40 °C</span></div>
+          </div>
+        </div>
+        <p id="invite">To jest Ziemia, a czas już płynie. <button id="invite-go">Przyciemnij gwiazdę</button> i zobacz, co się stanie.</p>
+        <div class="event" id="event" role="alert"></div>
+      </div>
+    </section>
+
+    <aside>
+      <div class="card">
+        <h2>Pędzel</h2>
+        <div class="row" id="brushes" role="group" aria-label="Pędzel"></div>
+        <div class="row" role="group" aria-label="Wielkość pędzla">
+          <button data-size="0" aria-pressed="false">mały</button>
+          <button data-size="1" aria-pressed="true">średni</button>
+          <button data-size="3" aria-pressed="false">duży</button>
+        </div>
+        <div class="row" style="margin-top: 10px">
+          <button id="reset-earth">Ziemia</button>
+          <button id="reset-ocean">Wszędzie ocean</button>
+          <button id="freeze-all">Zamroź całą planetę</button>
+        </div>
+        <details class="more"><summary>Więcej o powierzchni i lodzie</summary>
+          <p class="hint">Lód zostaje tylko tam, gdzie jest dość zimno. W cieple się roztopi i odsłoni to, co było pod spodem.</p>
+          <p class="hint">Podgląd niczego nie maluje: dotknij piksela, a zobaczysz jego temperaturę i lód.</p>
+          <p class="hint">Pustynia wychodzi tu chłodniejsza od oceanu na tej samej szerokości, bo odbija więcej światła. Prawdziwe pustynie są gorące, bo prawie nie mają chmur, a z suchej ziemi nie paruje woda, która by ją chłodziła. Tego model jeszcze nie liczy.</p>
+          <p class="hint">Ziemia: kontynenty, pustynie, tundra i lądolody z mapy satelitarnej. Pola, łąki i sawanny są tu lasem, bo model ma tylko pięć rodzajów powierzchni. Lądolody Antarktydy i Grenlandii zaczynają zamarznięte. Model nie wie, że leżą wysoko, gdzie jest zimniej, więc ich brzegi mogą się roztopić.</p>
+        </details>
+      </div>
+
+      <div class="card">
+        <h2>Gwiazda i planeta</h2>
+        <label class="slider"><div class="top"><span>Jasność gwiazdy</span><span class="val" id="v-lum"></span></div>
+          <input type="range" id="lum" min="0.5" max="1.5" step="0.001" value="1"></label>
+        <label class="slider"><div class="top"><span>Odległość od gwiazdy</span><span class="val" id="v-dist"></span></div>
+          <input type="range" id="dist" min="0.7" max="1.6" step="0.01" value="1"></label>
+        <label class="slider"><div class="top"><span>Nachylenie osi</span><span class="val" id="v-tilt"></span></div>
+          <input type="range" id="tilt" min="0" max="90" step="0.01" value="23.44"></label>
+        <label class="slider"><div class="top"><span>Chmury</span><span class="val" id="v-cloud"></span></div>
+          <input type="range" id="cloud" min="0" max="100" step="1" value="100"></label>
+        <p class="hint" id="sunlight"></p>
+        <details class="more"><summary>Więcej o chmurach</summary>
+          <p class="hint">Chmury są tu bardzo uproszczone: jedna warstwa nad całą planetą, od czystego nieba do tylu chmur, ile ma Ziemia.</p>
+        </details>
+      </div>
+
+      <div class="card">
+        <h2>CO2 w powietrzu</h2>
+        <label class="slider"><div class="top"><span>Dwutlenek węgla</span><span class="val" id="v-co2"></span></div>
+          <input type="range" id="co2" step="any" list="co2-marks"></label>
+        <datalist id="co2-marks"></datalist>
+        <div class="row" style="margin-top: 8px">
+          <button id="co2-model">Jak w latach 1964-1971</button>
+          <button id="co2-today">Jak dziś</button>
+        </div>
+        <p class="hint" id="co2-effect"></p>
+        <details class="more"><summary>Więcej o CO2</summary>
+          <p class="hint">Ziemia w tym modelu ma tyle CO2, ile w latach 1964-1971, bo z tych lat są pomiary, do których dopasowano model. Dziś jest go więcej. ppm to liczba cząsteczek CO2 na milion cząsteczek powietrza.</p>
+        </details>
+      </div>
+    </aside>
+
+    <section class="charts">
+      <div class="stats" id="stats" aria-live="polite">
+        <div class="stat"><div class="label">Średnia temperatura</div><div class="value" id="s-mean">-</div></div>
+        <div class="stat"><div class="label">Równik cieplejszy od biegunów o</div><div class="value" id="s-grad">-</div></div>
+        <div class="stat"><div class="label">Lód</div><div class="value" id="s-ice">-</div></div>
+        <div class="stat"><div class="label">Planeta odbija</div><div class="value" id="s-alb">-</div></div>
+        <div class="stat"><div class="label">Czas</div><div class="value" id="s-time">-</div></div>
+      </div>
+
+      <div class="card" style="margin-top: 16px">
+        <div class="row" style="justify-content: space-between">
+          <h2 style="margin: 0">Jak zmienia się planeta</h2>
+          <div class="row">
+            <div class="row" role="group" aria-label="Wykres">
+              <button id="hv-time" aria-pressed="true">W czasie</button>
+              <button id="hv-trail" aria-pressed="false">Ślad</button>
+            </div>
+            <button id="hist-clear">Wyczyść</button>
+          </div>
+        </div>
+        <div class="row" id="trail-x" role="group" aria-label="Oś pozioma śladu" hidden>
+          <span class="hint" style="margin: 0">Oś pozioma:</span>
+          <button data-x="sun" aria-pressed="true">Światło</button>
+          <button data-x="co2" aria-pressed="false">CO2</button>
+          <button data-x="cloud" aria-pressed="false">Chmury</button>
+          <button data-x="tilt" aria-pressed="false">Nachylenie osi</button>
+        </div>
+        <svg id="history" viewBox="0 0 600 284" role="img" aria-label="Wykres: średnia temperatura i lód w kolejnych latach" style="margin-top: 6px"></svg>
+        <svg id="trail" viewBox="0 0 600 300" role="img" aria-label="Wykres: lód planety przy kolejnych ustawieniach suwaka" style="margin-top: 6px" hidden></svg>
+        <p class="hint" id="hist-read"></p>
+        <p class="hint" id="time-note">Przerywana linia: w tej chwili zmieniono gwiazdę, chmury, CO2 albo mapę.</p>
+        <p class="hint" id="trail-note" hidden>Ślad łączy kolejne stany planety. Ściemniaj gwiazdę powoli, aż planeta zamarznie, a potem rozjaśniaj ją z powrotem: droga powrotna jest inna.</p>
+        <p class="hint">Lód odbija dużo światła. Gdy lodu przybywa, planeta pochłania mniej światła i robi się zimniej, a wtedy lodu przybywa jeszcze więcej. Za pewną granicą to napędza się samo: lód rośnie, nawet gdy niczego nie zmieniasz, i planeta przeskakuje do innego klimatu. Z topnieniem jest tak samo.</p>
+      </div>
+
+      <div class="card" style="margin-top: 16px">
+        <h2>Średnia temperatura na każdej szerokości</h2>
+        <svg id="zonal" viewBox="0 0 600 230" role="img" aria-label="Wykres: średnia temperatura od bieguna południowego do północnego"></svg>
+      </div>
+    </section>
+  </div>
+
+  <details id="details-more">
+    <summary>Dla dociekliwych</summary>
+    <div class="budget" id="budget"></div>
+    <table id="zonal-table"><thead><tr><th>Szerokość</th><th>Temperatura</th><th>Lód</th></tr></thead><tbody></tbody></table>
+  </details>
+
+  <footer>
+    Każdy piksel dostaje światło od gwiazdy, część odbija, a ciepło oddaje w kosmos i sąsiednim pikselom.
+    Lód odbija więcej światła niż woda i ląd, więc zimno może samo się podtrzymywać.
+    Wszystkie liczby modelu i ich źródła: <a href="https://github.com/szymkas02-coder/namaluj-planete/blob/main/SOURCES.md">SOURCES.md</a>.
+    <p>Model korzysta z mapy powierzchni CERES i z albedo powierzchni CERES-SARB (NASA Langley). Ciepło, które planeta oddaje w kosmos, policzono programem PyRADS (D. Koll, licencja MIT) z danymi widmowymi HITRAN2016 i modelem MT_CKD (AER).</p>
+    <p>Najlepsze wyniki wyzwań zapamiętuje tylko ta przeglądarka, na tym urządzeniu. Strona niczego nie wysyła.</p>
+    <p id="author">Autor: Szymon Kłapiński, grudzień 2026. Kod na licencji MIT, teksty na licencji CC BY 4.0. Kod, testy i źródła: <a href="https://github.com/szymkas02-coder/namaluj-planete">github.com/szymkas02-coder/namaluj-planete</a>.</p>
+  </footer>
+</main>
+
+<script src="src/olr_table.js"></script>
+<script src="src/physics.js"></script>
+<script src="src/earth.js"></script>
+<script src="src/challenges.js"></script>
+<script>
+'use strict';
+const P = window.Planeta, S = P.SURFACE, NX = 72, NY = 36;
+const ICE_BRUSH_T = P.iceTemperature(0.99);   // 99% ice on the ramp (Spiegel et al. 2008)
+
+const BRUSHES = [
+  { id: 'ocean', name: 'Ocean', type: S.OCEAN, color: '#2f6db3' },
+  { id: 'forest', name: 'Las', type: S.VEGETATION, color: '#3d7a3a' },
+  { id: 'desert', name: 'Pustynia', type: S.DESERT, color: '#d8b26e' },
+  { id: 'tundra', name: 'Tundra', type: S.BARREN, color: '#9b8e78' },
+  { id: 'ice', name: 'Lód', type: null, color: '#eef2f5' },
+  { id: 'look', name: 'Podgląd', type: null, look: true },   // shows a pixel, paints nothing
+];
+const TYPE_COLOR = [], TYPE_NAME = [];
+for (const b of BRUSHES) if (b.type !== null) { TYPE_COLOR[b.type] = hexRgb(b.color); TYPE_NAME[b.type] = b.name; }
+const ICE_RGB = hexRgb('#eef2f5');
+
+// Diverging temperature scale: blue arm to -60 C, red arm to +40 C, grey at 0 C.
+// Red steps are matched in OKLab lightness to the blue steps.
+const DIVERGING = {
+  light: { mid: '#f0efec', cold: ['#b7d3f6', '#6da7ec', '#2a78d6', '#104281'], warm: ['#f4c2be', '#e4857e', '#c74845', '#762221'] },
+  dark: { mid: '#383835', cold: ['#184f95', '#2a78d6', '#6da7ec', '#b7d3f6'], warm: ['#892b2a', '#c74845', '#e4857e', '#f4c2be'] },
+};
+const T_COLD = -60, T_WARM = 40;
+
+const $ = id => document.getElementById(id);
+const fmt = (x, d = 1) => (Math.abs(x) < 0.5 * 10 ** -d ? 0 : x).toLocaleString('pl-PL', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+let model, view = 'surface', brush = BRUSHES[0], brushSize = 1, co2 = P.PARAMS.CO2_REF;
+let playing = false, dt = P.YEAR, stopped = null, stoppedDiag = null, diag = null, dirty = true;
+
+function hexRgb(h) { return [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); }
+function mix(a, b, t) { return [0, 1, 2].map(i => a[i] + (b[i] - a[i]) * t); }
+function scheme() { return getComputedStyle(document.documentElement).getPropertyValue('--scheme').trim() === 'dark' ? 'dark' : 'light'; }
+
+for (const pal of Object.values(DIVERGING)) {
+  pal.coldRgb = [pal.mid, ...pal.cold].map(hexRgb);
+  pal.warmRgb = [pal.mid, ...pal.warm].map(hexRgb);
+}
+function tempColor(T, pal) {
+  const stops = T < 0 ? pal.coldRgb : pal.warmRgb, end = T < 0 ? T_COLD : T_WARM;
+  const x = Math.min(Math.abs(T / end), 1) * (stops.length - 1);     // 0 at the midpoint
+  const i = Math.min(Math.floor(x), stops.length - 2);
+  return mix(stops[i], stops[i + 1], x - i);
+}
+// Legend position (0-1): the cold arm fills the left half, the warm arm the right half.
+const legendPos = T => T < 0 ? 0.5 * (T - T_COLD) / -T_COLD : 0.5 + 0.5 * T / T_WARM;
+function years(n) {
+  const r10 = n % 10, r100 = n % 100;
+  return n === 1 ? 'rok' : (r10 >= 2 && r10 <= 4 && !(r100 >= 12 && r100 <= 14)) ? 'lata' : 'lat';
+}
+
+function sunlight() { return P.PARAMS.S0_EARTH * +$('lum').value / (+$('dist').value) ** 2; }
+
+// iceSheet (optional): pixels that start frozen, at the ice brush temperature.
+function newPlanet(surface, iceSheet) {
+  const T0 = P.PARAMS.T_EARTH_OBSERVED;
+  model = new P.Model({ surface, initialT: iceSheet ? Array.from(iceSheet, s => s ? ICE_BRUSH_T : T0) : T0,
+    solarConstant: sunlight(), obliquity: +$('tilt').value, cloud: +$('cloud').value / 100,
+    co2 });
+  stopped = null;
+  resetHistory();
+  evaluate();
+}
+
+// Check the current state for events; an event stops the run.
+function evaluate() {
+  diag = model.diagnostics();
+  if (diag.events.length && playing) setPlaying(false);
+  showEvent(stopped || diag.events[0] || null);
+  record();
+  dirty = true;
+}
+
+// The events at the edges of the outgoing heat table (318 K, 150 K, a stratosphere of
+// 125 to 230 K, CO2 frost; SCOPE.md §Amendments, sessions 10 and 12).
+const EVENT_TEXT = {
+  'runaway': d => ['Planeta pochłania za dużo światła.',
+    `Planeta pochłania ${fmt(d.absorbed, 0)} W/m² światła. Tyle ciepła jej powietrze nie odda w kosmos, póki oceany są chłodniejsze niż 45 °C, więc musiałyby się nagrzać jeszcze bardziej. Dalej ten model nie umie liczyć. Przyciemnij gwiazdę, odsuń planetę albo dodaj chmur, potem naciśnij Start.`],
+  'too-hot': () => ['Oceany robią się za gorące.',
+    'Gdzieś na planecie jest cieplej niż 45 °C. Wtedy pary wodnej w powietrzu jest już tak dużo, że powietrze robi się coraz wilgotniejsze, a planeta może się zagotować. Dalej ten model nie umie liczyć. Przyciemnij gwiazdę, odsuń planetę, dodaj chmur albo zmniejsz CO2, potem naciśnij Start.'],
+  'too-cold': d => d.tstrat < 125
+    ? ['Za zimno dla tego modelu.',
+      'Wysoko nad planetą, w stratosferze, byłoby zimniej niż minus 148 °C. Tak zimnego powietrza ten model nie liczy. Rozjaśnij gwiazdę, przysuń planetę albo zmniejsz CO2 (więcej CO2 ochładza stratosferę), potem naciśnij Start.']
+    : ['Za zimno dla tego modelu.',
+      'Gdzieś na planecie jest zimniej niż minus 123 °C. Tak zimnych miejsc ten model nie liczy. Rozjaśnij gwiazdę, przysuń planetę albo dodaj CO2, potem naciśnij Start.'],
+  'co2-frost': () => ['CO2 zaczyna zamarzać.',
+    'Wysoko w powietrzu jest tak zimno, że CO2 zamarzałby i spadał jak śnieg. Tego ten model nie liczy. Rozjaśnij gwiazdę, przysuń planetę albo zmniejsz CO2, potem naciśnij Start.'],
+};
+function showEvent(id) {
+  const box = $('event');
+  if (!id) { box.style.display = 'none'; $('play').disabled = false; return; }
+  const [head, body] = EVENT_TEXT[id](id === stopped ? stoppedDiag : diag);
+  box.innerHTML = '';
+  const s = document.createElement('strong'); s.textContent = '⚠ ' + head;
+  box.append(s, document.createTextNode(body));
+  box.style.display = 'block';
+  $('play').disabled = diag.events.includes('runaway');   // the sun itself is past the limit
+}
+
+function setPlaying(on) {
+  playing = on;
+  $('play').textContent = on ? 'Pauza' : 'Start';
+  $('stats').setAttribute('aria-live', on ? 'off' : 'polite');   // a screen reader must not read every step aloud
+  if (on) stopped = null;
+}
+
+function frame() {
+  try {
+    if (playing) {
+      const r = model.stepWithinLimits(dt);   // never shows a state past the limits
+      if (r.event) { stopped = r.event; stoppedDiag = r.over; setPlaying(false); }
+      evaluate();
+      if (run) observeChallenge();
+    }
+    if (dirty) { render(); dirty = false; }
+  } catch (err) { dirty = false; showError(err); }
+  requestAnimationFrame(frame);   // the loop survives an error, so the page never freezes silently
+}
+
+// If anything throws, say so on the page instead of freezing silently.
+function showError(err) {
+  setPlaying(false);
+  const box = $('event');
+  box.replaceChildren();
+  const s = document.createElement('strong'); s.textContent = '⚠ Coś poszło nie tak.';
+  box.append(s, document.createTextNode(`Model zatrzymał się z błędem (${(err && err.message) || err}). Odśwież stronę.`));
+  box.style.display = 'block';
+}
+window.addEventListener('error', e => showError(e.error || e.message));
+
+// ---------- drawing ----------
+const map = $('map'), ctx = map.getContext('2d');
+const small = document.createElement('canvas'); small.width = NX; small.height = NY;
+const sctx = small.getContext('2d'), img = sctx.createImageData(NX, NY);
+
+function render() {
+  const pal = DIVERGING[scheme()];
+  for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+    const k = j * NX + i, T = model.T[k];
+    const c = view === 'temp' ? tempColor(T, pal) : mix(TYPE_COLOR[model.surface[k]], ICE_RGB, P.iceFraction(T));
+    const p = ((NY - 1 - j) * NX + i) * 4;      // north at the top
+    img.data[p] = c[0]; img.data[p + 1] = c[1]; img.data[p + 2] = c[2]; img.data[p + 3] = 255;
+  }
+  sctx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(small, 0, 0, map.width, map.height);
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1;
+  for (const lat of [-60, -30, 30, 60]) line(lat, []);
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)'; line(0, [6, 4]);
+  renderStats(); renderHistory(); renderZonal(); renderTip(); renderChallenge();
+  if ($('details-more').open) renderDetails();
+}
+function line(lat, dash) {
+  const y = (90 - lat) / 180 * map.height;
+  ctx.setLineDash(dash); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(map.width, y); ctx.stroke(); ctx.setLineDash([]);
+}
+
+function equatorMinusPoles(z) { return (z[NY / 2 - 1] + z[NY / 2]) / 2 - (z[0] + z[NY - 1]) / 2; }
+function renderStats() {
+  $('s-mean').textContent = fmt(diag.meanT) + ' °C';
+  $('s-grad').textContent = fmt(equatorMinusPoles(diag.zonal)) + ' °C';
+  $('s-ice').textContent = fmt(100 * diag.iceCover, 0) + '%';
+  $('s-alb').textContent = fmt(100 * diag.planetaryAlbedo, 0) + '% światła';
+  const n = Math.round(model.time / P.YEAR);
+  $('s-time').textContent = n + ' ' + years(n);
+}
+
+const SVGNS = 'http://www.w3.org/2000/svg';
+const Z = { w: 600, h: 230, l: 44, r: 12, t: 10, b: 30, tmin: -80, tmax: 40 };
+const zx = lat => Z.l + (lat + 90) / 180 * (Z.w - Z.l - Z.r);
+const zy = T => Z.t + (Z.tmax - Math.max(Z.tmin, Math.min(Z.tmax, T))) / (Z.tmax - Z.tmin) * (Z.h - Z.t - Z.b);
+const latLabel = lat => lat === 0 ? '0°' : Math.abs(lat).toLocaleString('pl-PL') + (lat > 0 ? '°N' : '°S');
+function el(name, attrs, text) {
+  const e = document.createElementNS(SVGNS, name);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+// The chart frame is built once; each render moves the line and the hover marker.
+const zonal = {};
+function buildZonal() {
+  const svg = $('zonal');
+  for (let T = Z.tmin; T <= Z.tmax; T += 20) {
+    svg.append(el('line', { x1: Z.l, x2: Z.w - Z.r, y1: zy(T), y2: zy(T), style: `stroke: var(${T === 0 ? '--axis' : '--grid'})`, 'stroke-width': T === 0 ? 1.5 : 1 }));
+    svg.append(el('text', { x: Z.l - 6, y: zy(T) + 4, 'text-anchor': 'end' }, T + ' °C'));
+  }
+  for (const lat of [-90, -60, -30, 0, 30, 60, 90])
+    svg.append(el('text', { x: zx(lat), y: Z.h - 10, 'text-anchor': 'middle' }, latLabel(lat)));
+  zonal.path = el('path', { fill: 'none', style: 'stroke: var(--series)', 'stroke-width': 2, 'stroke-linejoin': 'round' });
+  zonal.cross = el('line', { y1: Z.t, y2: Z.h - Z.b, style: 'stroke: var(--axis)', 'stroke-width': 1, visibility: 'hidden' });
+  zonal.dot = el('circle', { r: 4, style: 'fill: var(--series); stroke: var(--surface)', 'stroke-width': 2, visibility: 'hidden' });
+  zonal.label = el('text', { y: Z.t + 12, visibility: 'hidden', style: 'fill: var(--ink); font-size: 13px' });
+  const hit = el('rect', { x: Z.l, y: Z.t, width: Z.w - Z.l - Z.r, height: Z.h - Z.t - Z.b, fill: 'transparent' });
+  svg.append(zonal.path, zonal.cross, zonal.dot, zonal.label, hit);
+  zonal.j = null;
+  hit.addEventListener('pointermove', evt => {
+    const pt = svg.createSVGPoint(); pt.x = evt.clientX; pt.y = evt.clientY;
+    const x = pt.matrixTransform(svg.getScreenCTM().inverse()).x;
+    zonal.j = Math.max(0, Math.min(NY - 1, Math.round((x - Z.l) / (Z.w - Z.l - Z.r) * NY - 0.5)));
+    renderZonal();
+  });
+  hit.addEventListener('pointerleave', () => { zonal.j = null; renderZonal(); });
+}
+function renderZonal() {
+  const lats = Array.from(model.grid.lat, x => x * 180 / Math.PI);
+  zonal.path.setAttribute('d', lats.map((lat, j) => (j ? 'L' : 'M') + zx(lat).toFixed(1) + ',' + zy(diag.zonal[j]).toFixed(1)).join(''));
+  const marks = [zonal.cross, zonal.dot, zonal.label];
+  if (zonal.j === null) { for (const e of marks) e.setAttribute('visibility', 'hidden'); return; }
+  const j = zonal.j, X = zx(lats[j]), Y = zy(diag.zonal[j]);
+  zonal.cross.setAttribute('x1', X); zonal.cross.setAttribute('x2', X);
+  zonal.dot.setAttribute('cx', X); zonal.dot.setAttribute('cy', Y);
+  zonal.label.textContent = `${latLabel(Math.round(lats[j] * 10) / 10)}: ${fmt(diag.zonal[j])} °C`;
+  zonal.label.setAttribute('x', Math.min(X + 8, Z.w - 130));
+  for (const e of marks) e.setAttribute('visibility', 'visible');
+}
+
+// ---------- the time chart ----------
+// Mean temperature and ice cover of every state the run passed through (only states within
+// the model's limits: stepWithinLimits never shows one past them). Two panels, one axis
+// each, sharing the time axis.
+const HC = { w: 600, l: 52, r: 20, axisY: 274, maxPoints: 1500, maxMarks: 40 };
+const PANELS = [
+  { key: 'T', title: 'Średnia temperatura', top: 22, h: 100, minSpan: 2, unit: ' °C' },
+  { key: 'ice', title: 'Lód, % powierzchni planety', top: 154, h: 100, minSpan: 10, unit: '%', lo: 0, hi: 100 },
+];
+// Per point: years, C, % of the surface, and the inputs the model ran with (sunlight in %
+// of Earth's, CO2 ppm, clouds in % of today's, tilt in degrees). marks: years.
+const SERIES = ['t', 'T', 'ice', 'sun', 'co2', 'cloud', 'tilt'];
+const hist = { marks: [] };
+const histEl = {};
+
+function resetHistory() { for (const k of [...SERIES, 'marks']) hist[k] = []; }
+// A point per state. No time passed since the last point means a change by hand: mark it,
+// and keep the state before and after it as two points at the same time (a vertical jump).
+function record() {
+  const t = model.time / P.YEAR, n = hist.t.length;
+  const p = { t, T: diag.meanT, ice: 100 * diag.iceCover, sun: 100 * model.solarConstant / P.PARAMS.S0_EARTH,
+    co2: model.co2, cloud: 100 * model.cloud, tilt: model.obliquity };
+  if (n && t <= hist.t[n - 1]) {
+    if (t > hist.t[0] && hist.marks[hist.marks.length - 1] !== t) {
+      hist.marks.push(t);
+      if (hist.marks.length > HC.maxMarks) hist.marks.shift();
+    }
+    if (n > 1 && hist.t[n - 2] === t) { for (const k of SERIES) hist[k][n - 1] = p[k]; return; }
+  }
+  for (const k of SERIES) hist[k].push(p[k]);
+  if (hist.t.length > HC.maxPoints) {   // a long run: keep every other point, and the last
+    const keep = (_, i, a) => i % 2 === 0 || i === a.length - 1;
+    for (const k of SERIES) hist[k] = hist[k].filter(keep);
+  }
+}
+
+function niceStep(span, n) {
+  const raw = span / n, p = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 5, 10].map(m => m * p).find(s => s >= raw * 0.999);   // no 2.5: labels stay whole
+}
+// The y range of a panel: the data with a minimum span (so a flat line stays flat), on ticks.
+function panelRange(vals, pn) {
+  let a = Math.min(...vals), b = Math.max(...vals);
+  const pad = Math.max(pn.minSpan - (b - a), 0) / 2;
+  a -= pad; b += pad;
+  if (pn.lo !== undefined && a < pn.lo) { b += pn.lo - a; a = pn.lo; }
+  if (pn.hi !== undefined && b > pn.hi) { a = Math.max(pn.lo ?? -Infinity, a - (b - pn.hi)); b = pn.hi; }
+  const step = niceStep(b - a, 4);
+  return { a: Math.floor(a / step + 1e-9) * step, b: Math.ceil(b / step - 1e-9) * step, step };
+}
+
+function buildHistory() {
+  const svg = $('history');
+  histEl.grid = el('g', {});
+  histEl.marks = el('g', {});
+  for (const pn of PANELS) {
+    svg.append(el('text', { x: HC.l, y: pn.top - 8, style: 'fill: var(--ink-2); font-size: 13px' }, pn.title));
+    pn.path = el('path', { fill: 'none', style: 'stroke: var(--series)', 'stroke-width': 2, 'stroke-linejoin': 'round' });
+    pn.dot = el('circle', { r: 4, style: 'fill: var(--series); stroke: var(--surface)', 'stroke-width': 2, visibility: 'hidden' });
+  }
+  histEl.cross = el('line', { y1: PANELS[0].top, y2: PANELS[1].top + PANELS[1].h, style: 'stroke: var(--axis)', 'stroke-width': 1, visibility: 'hidden' });
+  const hit = el('rect', { x: HC.l, y: 0, width: HC.w - HC.l - HC.r, height: HC.axisY, fill: 'transparent' });
+  svg.append(histEl.grid, histEl.marks, ...PANELS.map(p => p.path), histEl.cross, ...PANELS.map(p => p.dot), hit);
+  histEl.x = null;
+  const move = evt => {
+    const pt = svg.createSVGPoint(); pt.x = evt.clientX; pt.y = evt.clientY;
+    histEl.x = pt.matrixTransform(svg.getScreenCTM().inverse()).x;
+    renderHistory();
+  };
+  hit.addEventListener('pointermove', move);
+  hit.addEventListener('pointerdown', move);
+  hit.addEventListener('pointerleave', () => { histEl.x = null; renderHistory(); });
+}
+
+let histView = 'time', trailX = 'sun';
+function renderHistory() { if (hist.t.length) (histView === 'time' ? renderTime : renderTrail)(); }
+
+function renderTime() {
+  const n = hist.t.length;
+  const t0 = hist.t[0], t1 = Math.max(hist.t[n - 1], t0 + 10), W = HC.w - HC.l - HC.r;
+  const X = t => HC.l + (t - t0) / (t1 - t0) * W;
+  const g = histEl.grid;
+  g.replaceChildren();
+  const xs = niceStep(t1 - t0, 5);
+  for (let t = Math.ceil(t0 / xs - 1e-9) * xs; t <= t1 + 1e-9; t += xs)
+    g.append(el('text', { x: X(t), y: HC.axisY, 'text-anchor': 'middle' }, fmt(t, xs < 1 ? 1 : 0)));
+  g.append(el('text', { x: HC.l - 6, y: HC.axisY, 'text-anchor': 'end' }, 'lata'));
+  const ys = PANELS.map(pn => {
+    const vals = hist[pn.key], r = panelRange(vals, pn);
+    const Y = v => pn.top + (r.b - v) / (r.b - r.a) * pn.h;
+    for (let v = r.a; v <= r.b + 1e-9; v += r.step) {
+      g.append(el('line', { x1: HC.l, x2: HC.w - HC.r, y1: Y(v), y2: Y(v), style: 'stroke: var(--grid)', 'stroke-width': 1 }));
+      g.append(el('text', { x: HC.l - 6, y: Y(v) + 4, 'text-anchor': 'end' }, fmt(v, r.step < 1 ? 1 : 0) + pn.unit));
+    }
+    pn.path.setAttribute('d', hist.t.map((t, i) => (i ? 'L' : 'M') + X(t).toFixed(1) + ',' + Y(vals[i]).toFixed(1)).join(''));
+    return Y;
+  });
+  histEl.marks.replaceChildren(...hist.marks.filter(t => t >= t0).map(t => el('line', {
+    x1: X(t), x2: X(t), y1: PANELS[0].top, y2: PANELS[1].top + PANELS[1].h,
+    style: 'stroke: var(--muted)', 'stroke-width': 1, 'stroke-dasharray': '3 3' })));
+
+  // the readout: the point under the pointer, or the latest one
+  let i = n - 1;
+  if (histEl.x !== null) {
+    const t = t0 + (histEl.x - HC.l) / W * (t1 - t0);
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; (hist.t[mid] < t ? lo = mid : hi = mid); }
+    i = Math.abs(hist.t[lo] - t) <= Math.abs(hist.t[hi] - t) ? lo : hi;
+  }
+  const on = histEl.x !== null ? 'visible' : 'hidden', Xi = X(hist.t[i]);
+  histEl.cross.setAttribute('x1', Xi); histEl.cross.setAttribute('x2', Xi); histEl.cross.setAttribute('visibility', on);
+  PANELS.forEach((pn, p) => { pn.dot.setAttribute('cx', Xi); pn.dot.setAttribute('cy', ys[p](hist[pn.key][i])); pn.dot.setAttribute('visibility', on); });
+  const yr = fmt(hist.t[i], t1 - t0 < 50 && hist.t[i] % 1 ? 1 : 0);
+  $('hist-read').textContent = `${histEl.x !== null ? 'Rok ' + yr : 'Teraz, rok ' + yr}: ${fmt(hist.T[i])} °C, lód ${fmt(hist.ice[i])}% powierzchni.`;
+}
+
+// ---------- the trail ----------
+// The same states drawn as ice against one input: moving a slider down and back up shows
+// whether the planet comes back the same way (hysteresis). The x range follows the data
+// for sunlight and CO2 (log scale), and is the slider's whole range for clouds and tilt.
+const TR = { w: 600, l: 52, r: 20, top: 22, h: 232, tickY: 272, titleY: 292 };
+const CO2_TICKS = [180, 200, 250, 300, 400, 500, 700, 1000, 1500, 2000];
+const TRAIL_X = {
+  sun: { title: 'Światło na planecie, % tego, co dostaje Ziemia', read: v => `światło ${fmt(v)}% Ziemi`, minSpan: 10 },
+  co2: { title: 'CO2 w powietrzu, ppm (skala logarytmiczna)', read: v => `CO2 ${fmt(v, 0)} ppm`, log: true, minSpan: Math.log(1.5) },
+  cloud: { title: 'Chmury, % dzisiejszych', read: v => `chmury ${fmt(v, 0)}%`, lo: 0, hi: 100, step: 20 },
+  tilt: { title: 'Nachylenie osi, stopnie', read: v => `nachylenie osi ${fmt(v)}°`, lo: 0, hi: 90, step: 15 },
+};
+const trailEl = {};
+
+function buildTrail() {
+  const svg = $('trail');
+  trailEl.grid = el('g', {});
+  trailEl.title = el('text', { x: TR.l + (TR.w - TR.l - TR.r) / 2, y: TR.titleY, 'text-anchor': 'middle', style: 'fill: var(--ink-2); font-size: 13px' });
+  trailEl.path = el('path', { fill: 'none', style: 'stroke: var(--series)', 'stroke-width': 2, 'stroke-linejoin': 'round' });
+  trailEl.now = el('circle', { r: 5, style: 'fill: var(--series); stroke: var(--surface)', 'stroke-width': 2 });
+  trailEl.dot = el('circle', { r: 4, style: 'fill: var(--surface); stroke: var(--series)', 'stroke-width': 2, visibility: 'hidden' });
+  const hit = el('rect', { x: TR.l, y: TR.top, width: TR.w - TR.l - TR.r, height: TR.h, fill: 'transparent' });
+  svg.append(el('text', { x: TR.l, y: TR.top - 8, style: 'fill: var(--ink-2); font-size: 13px' }, 'Lód, % powierzchni planety'),
+    trailEl.grid, trailEl.title, trailEl.path, trailEl.now, trailEl.dot, hit);
+  trailEl.pt = null;
+  const move = evt => {
+    const pt = svg.createSVGPoint(); pt.x = evt.clientX; pt.y = evt.clientY;
+    trailEl.pt = pt.matrixTransform(svg.getScreenCTM().inverse());
+    renderHistory();
+  };
+  hit.addEventListener('pointermove', move);
+  hit.addEventListener('pointerdown', move);
+  hit.addEventListener('pointerleave', () => { trailEl.pt = null; renderHistory(); });
+}
+
+function renderTrail() {
+  const n = hist.t.length, def = TRAIL_X[trailX], raw = hist[trailX];
+  const vals = def.log ? raw.map(Math.log) : raw;
+  let a, b, ticks;
+  if (def.lo !== undefined) {
+    a = def.lo; b = def.hi;
+    ticks = [];
+    for (let v = a; v <= b; v += def.step) ticks.push([v, fmt(v, 0)]);
+  } else if (def.log) {
+    a = Math.min(...vals); b = Math.max(...vals);
+    const pad = Math.max(def.minSpan - (b - a), 0) / 2;
+    a = Math.max(Math.log(CO2_MIN), a - pad); b = Math.min(Math.log(CO2_MAX), b + pad);
+    ticks = CO2_TICKS.filter(c => Math.log(c) >= a - 1e-9 && Math.log(c) <= b + 1e-9).map(c => [Math.log(c), fmt(c, 0)]);
+  } else {
+    const r = panelRange(vals, { minSpan: def.minSpan, lo: 0 });
+    a = r.a; b = r.b;
+    ticks = [];
+    for (let v = a; v <= b + 1e-9; v += r.step) ticks.push([v, fmt(v, r.step < 1 ? 1 : 0)]);
+  }
+  const W = TR.w - TR.l - TR.r;
+  const X = v => TR.l + (v - a) / (b - a) * W, Y = ice => TR.top + (100 - ice) / 100 * TR.h;
+  const g = trailEl.grid;
+  g.replaceChildren();
+  for (let v = 0; v <= 100; v += 25) {
+    g.append(el('line', { x1: TR.l, x2: TR.w - TR.r, y1: Y(v), y2: Y(v), style: 'stroke: var(--grid)', 'stroke-width': 1 }));
+    g.append(el('text', { x: TR.l - 6, y: Y(v) + 4, 'text-anchor': 'end' }, v + '%'));
+  }
+  for (const [v, label] of ticks) g.append(el('text', { x: X(v), y: TR.tickY, 'text-anchor': 'middle' }, label));
+  trailEl.title.textContent = def.title;
+  trailEl.path.setAttribute('d', vals.map((v, i) => (i ? 'L' : 'M') + X(v).toFixed(1) + ',' + Y(hist.ice[i]).toFixed(1)).join(''));
+  trailEl.now.setAttribute('cx', X(vals[n - 1])); trailEl.now.setAttribute('cy', Y(hist.ice[n - 1]));
+
+  // the readout: the state nearest the pointer on the chart, or the present one
+  let i = n - 1;
+  if (trailEl.pt) {
+    let best = Infinity;
+    for (let k = 0; k < n; k++) {
+      const d = (X(vals[k]) - trailEl.pt.x) ** 2 + (Y(hist.ice[k]) - trailEl.pt.y) ** 2;
+      if (d < best) { best = d; i = k; }
+    }
+    trailEl.dot.setAttribute('cx', X(vals[i])); trailEl.dot.setAttribute('cy', Y(hist.ice[i]));
+  }
+  trailEl.dot.setAttribute('visibility', trailEl.pt ? 'visible' : 'hidden');
+  const yr = fmt(hist.t[i], hist.t[i] % 1 ? 1 : 0);
+  $('hist-read').textContent = `${trailEl.pt ? 'Rok ' + yr : 'Teraz, rok ' + yr}: ${def.read(raw[i])}, lód ${fmt(hist.ice[i])}% powierzchni, średnio ${fmt(hist.T[i])} °C.`;
+}
+
+function setHistView(v) {
+  histView = v;
+  $('hv-time').setAttribute('aria-pressed', v === 'time'); $('hv-trail').setAttribute('aria-pressed', v === 'trail');
+  // the attribute, not .hidden: SVG elements have no hidden property
+  for (const id of ['history', 'time-note']) $(id).toggleAttribute('hidden', v !== 'time');
+  for (const id of ['trail', 'trail-x', 'trail-note']) $(id).toggleAttribute('hidden', v !== 'trail');
+  dirty = true;
+}
+
+function renderDetails() {
+  const rows = [
+    ['Światło padające (średnio)', fmt(diag.insolation) + ' W/m²'],
+    ['Pochłonięte', fmt(diag.absorbed) + ' W/m²'],
+    ['Wypromieniowane w kosmos', fmt(diag.outgoing) + ' W/m²'],
+    ['Ciepło zatrzymane przez CO2 (wobec lat 1964-1971)', fmt(diag.co2Effect, 2) + ' W/m²'],
+    ['Bilans (dodatni: planeta się ogrzewa)', fmt(diag.absorbed - diag.outgoing, 2) + ' W/m²'],
+    ['Temperatura stratosfery', fmt(diag.tstrat - P.KELVIN, 0) + ' °C'],
+  ];
+  const b = $('budget'); b.replaceChildren();
+  for (const [k, v] of rows) { const a = document.createElement('span'), c = document.createElement('span'); a.textContent = k; c.textContent = v; b.append(a, c); }
+  const tb = document.querySelector('#zonal-table tbody'); tb.replaceChildren();
+  for (let j = NY - 1; j >= 0; j--) {
+    let ice = 0;
+    for (let i = 0; i < NX; i++) ice += P.iceFraction(model.T[j * NX + i]) / NX;
+    const tr = document.createElement('tr');
+    for (const t of [latLabel(Math.round(model.grid.lat[j] * 1800 / Math.PI) / 10), fmt(diag.zonal[j]) + ' °C', fmt(100 * ice, 0) + '%']) {
+      const td = document.createElement('td'); td.textContent = t; tr.append(td);
+    }
+    tb.append(tr);
+  }
+}
+
+// ---------- painting and the tooltip ----------
+function cellAt(evt) {
+  const r = map.getBoundingClientRect();
+  const i = Math.floor((evt.clientX - r.left) / r.width * NX), row = Math.floor((evt.clientY - r.top) / r.height * NY);
+  if (i < 0 || i >= NX || row < 0 || row >= NY) return null;
+  return { i, j: NY - 1 - row, x: evt.clientX - r.left, y: evt.clientY - r.top };
+}
+function paint(c) {
+  for (let dj = -brushSize; dj <= brushSize; dj++) for (let di = -brushSize; di <= brushSize; di++) {
+    if (di * di + dj * dj > brushSize * brushSize + brushSize) continue;
+    const j = c.j + dj; if (j < 0 || j >= NY) continue;
+    const k = j * NX + ((c.i + di) % NX + NX) % NX;
+    if (brush.type === null) model.T[k] = Math.min(model.T[k], ICE_BRUSH_T);
+    else model.surface[k] = brush.type;
+  }
+  stopped = null;
+  if (run) run.touched();
+  evaluate();
+}
+let painting = false, hover = null;
+function renderTip() {
+  const tip = $('tip');
+  if (!hover) { tip.style.display = 'none'; return; }
+  const k = hover.j * NX + hover.i, T = model.T[k], f = P.iceFraction(T);
+  const lat = model.grid.lat[hover.j] * 180 / Math.PI;
+  tip.textContent = `${TYPE_NAME[model.surface[k]]}${f > 0.5 ? ' pod lodem' : ''} · ${fmt(T)} °C · lód ${fmt(100 * f, 0)}% · ${latLabel(Math.round(lat * 10) / 10)}`;
+  tip.style.display = 'block';
+  tip.style.left = Math.max(0, Math.min(hover.x + 14, map.clientWidth - tip.offsetWidth)) + 'px';
+  tip.style.top = Math.max(0, hover.y - 34) + 'px';
+}
+map.addEventListener('pointerdown', e => {
+  const c = cellAt(e); if (!c) return;
+  painting = true; map.setPointerCapture(e.pointerId);
+  hover = c;
+  if (!brush.look) paint(c);
+  renderTip();
+});
+map.addEventListener('pointermove', e => {
+  hover = cellAt(e);
+  if (hover && painting && !brush.look) paint(hover);
+  renderTip();
+});
+for (const ev of ['pointerup', 'pointercancel']) map.addEventListener(ev, () => { painting = false; });
+// A finger has no hover, so with the look brush the tip stays where it was tapped.
+map.addEventListener('pointerleave', e => {
+  if (painting || (brush.look && e.pointerType !== 'mouse')) return;
+  hover = null; renderTip();
+});
+$('details-more').addEventListener('toggle', () => { dirty = true; });
+
+// ---------- controls ----------
+const brushBox = $('brushes');
+function selectBrush(id) {
+  brush = BRUSHES.find(b => b.id === id); hover = null; renderTip();
+  for (const x of brushBox.children) x.setAttribute('aria-pressed', x.dataset.brush === id);
+}
+for (const b of BRUSHES) {
+  const btn = document.createElement('button');
+  btn.dataset.brush = b.id;
+  btn.setAttribute('aria-pressed', b === brush);
+  if (b.color) btn.innerHTML = `<span class="swatch" style="background:${b.color}"></span>`;
+  btn.append(b.name);
+  btn.addEventListener('click', () => selectBrush(b.id));
+  brushBox.append(btn);
+}
+for (const btn of document.querySelectorAll('[data-size]')) btn.addEventListener('click', () => {
+  brushSize = +btn.dataset.size;
+  for (const x of document.querySelectorAll('[data-size]')) x.setAttribute('aria-pressed', x === btn);
+});
+function setView(v) {
+  view = v;
+  $('view-surface').setAttribute('aria-pressed', v === 'surface');
+  $('view-temp').setAttribute('aria-pressed', v === 'temp');
+  $('legend-temp').hidden = v !== 'temp';
+  dirty = true;
+}
+$('view-surface').addEventListener('click', () => setView('surface'));
+$('view-temp').addEventListener('click', () => setView('temp'));
+$('play').addEventListener('click', () => setPlaying(!playing));
+function setStep(year) {
+  dt = year ? P.YEAR : P.YEAR / 12;
+  $('step-year').setAttribute('aria-pressed', year); $('step-month').setAttribute('aria-pressed', !year);
+}
+$('step-year').addEventListener('click', () => setStep(true));
+$('step-month').addEventListener('click', () => setStep(false));
+$('reset-ocean').addEventListener('click', () => newPlanet(new Uint8Array(NX * NY)));
+function newEarth() { const e = window.PlanetaEarth.earthPreset(S); newPlanet(e.surface, e.iceSheet); }
+$('reset-earth').addEventListener('click', newEarth);
+$('hist-clear').addEventListener('click', () => { resetHistory(); record(); dirty = true; });
+$('hv-time').addEventListener('click', () => setHistView('time'));
+$('hv-trail').addEventListener('click', () => setHistView('trail'));
+function setTrailX(v) {
+  trailX = v; trailEl.pt = null;
+  for (const x of document.querySelectorAll('[data-x]')) x.setAttribute('aria-pressed', x.dataset.x === v);
+  dirty = true;
+}
+for (const btn of document.querySelectorAll('[data-x]')) btn.addEventListener('click', () => setTrailX(btn.dataset.x));
+$('freeze-all').addEventListener('click', () => { for (let k = 0; k < model.T.length; k++) model.T[k] = Math.min(model.T[k], ICE_BRUSH_T); stopped = null; evaluate(); });
+
+function updateLabels() {
+  const lum = +$('lum').value;
+  $('v-lum').textContent = fmt(lum, Math.abs(lum * 100 - Math.round(lum * 100)) < 1e-6 ? 2 : 3) + ' × Słońce';
+  $('v-dist').textContent = fmt(+$('dist').value, 2) + ' j.a. (Ziemia: 1)';
+  $('v-tilt').textContent = fmt(+$('tilt').value, 1) + '° (Ziemia: 23,4°)';
+  $('v-cloud').textContent = $('cloud').value + '% dzisiejszych';
+  const s = sunlight();
+  $('sunlight').textContent = `Światło na planecie: ${fmt(s, 0)} W/m², czyli ${fmt(100 * s / P.PARAMS.S0_EARTH)}% tego, co dostaje Ziemia.`;
+}
+for (const id of ['lum', 'dist', 'tilt']) $(id).addEventListener('input', () => { updateLabels(); model.setSun(sunlight(), +$('tilt').value); stopped = null; evaluate(); });
+$('cloud').addEventListener('input', () => { updateLabels(); model.cloud = +$('cloud').value / 100; stopped = null; evaluate(); });
+
+// CO2 slider on a log scale (equal steps are about equal steps in heat held back), limited
+// to the outgoing heat table, 180-2000 ppm (also Etminan et al. 2016's valid range). The
+// clamp keeps exp(ln(x)) rounding inside the range.
+const { CO2_MIN, CO2_MAX, CO2_REF, CO2_TODAY } = P.PARAMS, co2Input = $('co2');
+co2Input.min = Math.log(CO2_MIN); co2Input.max = Math.log(CO2_MAX);
+for (const c of [CO2_REF, CO2_TODAY]) {
+  const o = document.createElement('option'); o.value = Math.log(c); $('co2-marks').append(o);
+}
+function setCO2(c, fromSlider) {
+  co2 = Math.min(CO2_MAX, Math.max(CO2_MIN, c));
+  if (!fromSlider) co2Input.value = Math.log(co2);
+  model.setCO2(co2);
+  $('v-co2').textContent = fmt(co2) + ' ppm';
+  stopped = null;
+  evaluate();
+  const F = diag.co2Effect;   // the table's own effect at the planet's present temperatures
+  $('co2-effect').textContent = (Math.abs(F) < 0.005
+    ? `Tyle CO2, ile w latach 1964-1971 (${fmt(CO2_REF)} ppm).`
+    : `CO2 zatrzymuje teraz o ${fmt(Math.abs(F), 2)} W/m² ${F > 0 ? 'więcej' : 'mniej'} ciepła niż w latach 1964-1971.`)
+    + ` Dziś: ${fmt(CO2_TODAY)} ppm.`;
+}
+co2Input.addEventListener('input', () => setCO2(Math.exp(+co2Input.value), true));
+$('co2-model').addEventListener('click', () => setCO2(CO2_REF));
+$('co2-today').addEventListener('click', () => setCO2(CO2_TODAY));
+
+function legendBar() {
+  const pal = DIVERGING[scheme()], stops = [];
+  for (let T = T_COLD; T <= T_WARM; T += 2) stops.push(`rgb(${tempColor(T, pal).map(Math.round).join(',')}) ${(100 * legendPos(T)).toFixed(1)}%`);
+  $('legend-bar').style.background = `linear-gradient(to right, ${stops.join(', ')})`;
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { legendBar(); dirty = true; });
+
+// ---------- the challenges ----------
+// Goals, starting planets and what counts as a win live in src/challenges.js. Here: the panel,
+// and which controls a challenge leaves open. Its sliders move into the panel, by the goal.
+const C = window.PlanetaChallenges;
+const NUDGE = {
+  lum: { d: 0.001, down: '−0,001', up: '+0,001' },
+  tilt: { d: 0.1, down: '−0,1°', up: '+0,1°' },
+  co2: { d: Math.log(1.01), down: '−1%', up: '+1%' },
+};
+const CH_LOCKED = ['reset-earth', 'reset-ocean', 'freeze-all', 'co2-model', 'co2-today'];
+const SLIDERS = ['lum', 'dist', 'tilt', 'cloud', 'co2'];
+let run = null, chBest = {}, moved = [], askToken = 0, before = null;
+try { chBest = JSON.parse(localStorage.getItem('planeta-wyzwania')) || {}; } catch (_) { /* a sandbox without storage: this visit only */ }
+
+function saveBest(ch, score) {
+  if (!C.isBetter(ch, score, chBest[ch.id])) return;
+  chBest[ch.id] = score;
+  try { localStorage.setItem('planeta-wyzwania', JSON.stringify(chBest)); } catch (_) { /* as above */ }
+  renderChallengeList();
+}
+function renderChallengeList() {
+  const box = $('ch-list');
+  box.replaceChildren(...C.LIST.map(ch => {
+    const btn = document.createElement('button');
+    btn.setAttribute('aria-pressed', !!run && run.ch === ch);
+    btn.append(ch.title);
+    if (chBest[ch.id] !== undefined) {
+      const s = document.createElement('span');
+      s.className = 'ch-best'; s.textContent = '✓ ' + ch.scoreText(chBest[ch.id]);
+      btn.append(s);
+    }
+    btn.addEventListener('click', () => startChallenge(ch));
+    return btn;
+  }));
+}
+
+function putLeversBack() {
+  for (const { label, parent, next } of moved) parent.insertBefore(label, next);
+  moved = [];
+  $('ch-levers').replaceChildren();
+}
+function setLocks(ch) {
+  for (const id of SLIDERS) $(id).disabled = !!ch && !ch.levers.includes(id);
+  for (const id of CH_LOCKED) $(id).disabled = !!ch;
+  for (const b of brushBox.children) b.disabled = !!ch && !ch.brushes.includes(b.dataset.brush);
+}
+function nudgeRow(id) {
+  const row = document.createElement('div'), n = NUDGE[id], input = $(id);
+  row.className = 'row ch-nudge';
+  for (const [text, sign] of [[n.down, -1], [n.up, 1]]) {
+    const b = document.createElement('button');
+    b.textContent = text;
+    b.addEventListener('click', () => {
+      input.value = +input.value + sign * n.d;     // the slider keeps it in its range and on its step
+      input.dispatchEvent(new Event('input'));
+    });
+    row.append(b);
+  }
+  const back = run.ch.back;            // a button that puts this lever back exactly
+  if (back && back.lever === id) {
+    const b = document.createElement('button');
+    b.textContent = back.label;
+    b.addEventListener('click', () => { input.value = back.value; input.dispatchEvent(new Event('input')); });
+    row.append(b);
+  }
+  return row;
+}
+
+// A challenge is a detour: ending it brings back the planet, sliders and charts from before it.
+function rememberPlanet() {
+  return { surface: model.surface.slice(), T: model.T.slice(), time: model.time, hist: { ...hist }, co2,
+    sliders: ['lum', 'dist', 'tilt', 'cloud'].map(id => [id, $(id).value]),
+    year: dt === P.YEAR, view, histView, trailX, brush: brush.id };
+}
+function restorePlanet(b) {
+  for (const [id, v] of b.sliders) $(id).value = v;
+  updateLabels();
+  model = new P.Model({ surface: b.surface, initialT: b.T, solarConstant: sunlight(), obliquity: +$('tilt').value, cloud: +$('cloud').value / 100, co2: b.co2 });
+  model.time = b.time;
+  stopped = null;
+  setCO2(b.co2);
+  Object.assign(hist, b.hist);        // after setCO2, which records a point in the challenge's history
+  diag = model.diagnostics();
+  showEvent(diag.events[0] || null);
+  setStep(b.year);
+  setView(b.view);
+  setHistView(b.histView);
+  setTrailX(b.trailX);
+  selectBrush(b.brush);
+}
+
+function startChallenge(ch) {
+  askToken++;
+  setPlaying(false);
+  if (!run) before = rememberPlanet();
+  resetHistory();                     // new arrays: the remembered history must not grow
+  putLeversBack();
+  const s = ch.start;
+  $('lum').value = s.sun; $('dist').value = 1; $('cloud').value = 100;
+  $('tilt').value = s.tilt ?? P.PARAMS.OBLIQUITY_EARTH;
+  model = C.startModel(ch);
+  run = new C.Run(ch, model);
+  stopped = null;
+  updateLabels();
+  setCO2(s.co2 ?? P.PARAMS.CO2_REF);
+  resetHistory();
+  setStep(!s.month);
+  setView(ch.view || 'surface');
+  setHistView(ch.chart || 'time');
+  if (ch.trailX) setTrailX(ch.trailX);
+  selectBrush(ch.brushes[0]);
+  setLocks(ch);
+  for (const id of ch.levers) {
+    const label = $(id).closest('label');
+    moved.push({ label, parent: label.parentNode, next: label.nextSibling });
+    $('ch-levers').append(label, nudgeRow(id));
+  }
+  $('ch-goal').textContent = ch.goal;
+  $('ch-hint-text').textContent = ch.hint;
+  $('ch-hint').open = false;
+  $('ch-panel').hidden = false;
+  $('ch-note').hidden = true;
+  for (const id of ['ch-result', 'ch-answer', 'ch-ask']) $(id).hidden = true;
+  renderChallengeList();
+  evaluate();
+}
+function endChallenge() {
+  askToken++;
+  setPlaying(false);
+  run = null;
+  putLeversBack();
+  setLocks(null);
+  restorePlanet(before);
+  $('ch-panel').hidden = true;
+  $('ch-note').hidden = false;
+  renderChallengeList();
+  dirty = true;
+}
+
+function showChallengeResult(text, lost) {
+  const box = $('ch-result');
+  box.textContent = text;
+  box.classList.toggle('lost', lost);
+  box.hidden = false;
+}
+// After each step of the model while a challenge runs.
+function observeChallenge() {
+  const ch = run.ch, hadWin = run.best !== null, wasLost = run.lost;
+  const res = run.observe(model, diag);
+  if (res && res.improved) {
+    saveBest(ch, res.score);
+    showChallengeResult(ch.winText(run, model, diag, res.score), false);
+    if (ch.answer && $('ch-answer').hidden) $('ch-ask').hidden = false;
+    if (!hadWin) setPlaying(false);
+  }
+  if (run.lost && !wasLost) {
+    showChallengeResult(ch.lostText, true);
+    setPlaying(false);
+  }
+  if (!run.lost && wasLost) $('ch-result').hidden = true;
+  if (ch.start.month && dt !== P.YEAR && run.calm(model)) setStep(true);   // the race is over
+}
+function renderChallenge() {
+  if (!run) return;
+  const next = run.ch.next && !run.lost ? run.ch.next(run, model, diag, !playing) : null;   // the step still to do
+  const status = run.lost ? '' : next ? ' ' + next
+    : model.time === 0 && !playing ? ' Naciśnij Start, żeby popłynął czas.'
+    : run.isSettled(model) ? ' Planeta się ustaliła.'
+    : run.calm(model) ? ' Planeta prawie się nie zmienia, ale jeszcze się nie ustaliła.' : ' Planeta jeszcze się zmienia.';
+  $('ch-live').textContent = run.ch.live(run, model, diag) + status;
+}
+
+// The model's own answer, spread over many frames so the page keeps moving.
+function askModelAloud() {
+  const ch = run.ch, token = ++askToken, gen = C.askModel(ch), out = $('ch-answer');
+  out.textContent = 'Model sprawdza...';
+  out.hidden = false;
+  $('ch-ask').hidden = true;
+  const slice = () => {
+    if (token !== askToken) return;     // a new attempt began
+    const t0 = performance.now();
+    let r;
+    do {
+      r = gen.next();
+      if (!r.done && r.value) out.textContent = `Model sprawdza sam, próba ${r.value.done} z ${r.value.of}...`;
+    } while (!r.done && performance.now() - t0 < 25);
+    if (r.done) out.textContent = ch.answer.text(r.value);
+    else setTimeout(slice, 0);
+  };
+  setTimeout(slice, 0);
+}
+$('ch-again').addEventListener('click', () => startChallenge(run.ch));
+$('ch-end').addEventListener('click', endChallenge);
+$('ch-ask').addEventListener('click', askModelAloud);
+
+// The invitation under the map leads to the star slider and goes away after the first change.
+// 'change', not 'input': the slider must not move on the page while it is being dragged.
+$('invite-go').addEventListener('click', () => { $('lum').focus({ preventScroll: true }); $('lum').closest('label').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+for (const [target, type] of [[document, 'change'], [map, 'pointerup'], [document.querySelector('aside'), 'click'], [$('ch-list'), 'click']]) {
+  target.addEventListener(type, () => { $('invite').hidden = true; });
+}
+
+updateLabels();
+legendBar();
+buildZonal();
+buildHistory();
+buildTrail();
+newEarth();          // the page opens on Earth, with time already running
+setCO2(co2);
+renderChallengeList();
+setPlaying(true);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

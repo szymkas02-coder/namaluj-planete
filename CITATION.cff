@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "Namaluj planetę: an interactive planet climate model for the browser"
+authors:
+  - family-names: "Kłapiński"
+    given-names: "Szymon"
+version: "2026.12.19"
+date-released: "2026-12-19"
+license: MIT
+repository-code: "https://github.com/szymkas02-coder/namaluj-planete"
+url: "https://szymkas02-coder.github.io/namaluj-planete/"
+abstract: >-
+  A two-dimensional energy balance model of a paintable planet, in plain JavaScript for the browser, for
+  popularizing climate science with older children and teenagers. Outgoing longwave radiation comes from a
+  table computed with the line-by-line code PyRADS (HITRAN2016, MT_CKD); surface albedos from CERES-SARB; the
+  Earth map from the CERES IGBP map. Six challenges show the ice-albedo feedback, tipping points and snowball
+  hysteresis.
+keywords:
+  - energy balance model
+  - climate
+  - snowball Earth
+  - science outreach

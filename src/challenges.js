@@ -1,0 +1,263 @@
+// Planeta challenges: goals with physical answers that the model itself checks. No answer is
+// stored anywhere: a run wins when the model's own state meets the goal, and "ask the model"
+// searches the same model live. No page code here, so the same file runs in the browser and
+// in Node (tests/run-checks.mjs). The starting planets and goal lines are game settings, not
+// physics (SOURCES.md, session 15). Page text in Polish: plain, no em or en dash.
+
+(function (root, factory) {
+  const node = typeof module === 'object' && module.exports;
+  const P = node ? require('./physics.js') : root.Planeta, E = node ? require('./earth.js') : root.PlanetaEarth;
+  if (!P || !E) throw new Error('src/physics.js and src/earth.js must be loaded before src/challenges.js');
+  const api = factory(P, E);
+  if (node) module.exports = api;
+  else root.PlanetaChallenges = api;
+})(typeof self !== 'undefined' ? self : this, function (P, E) {
+  'use strict';
+
+  const { Model, PARAMS, SURFACE, YEAR } = P;
+  const S0 = PARAMS.S0_EARTH;
+  const FROZEN = 0.99;            // ice share that counts as frozen over
+  // Absorbed and outgoing heat this close (W/m2), for this long (years), at unchanged inputs.
+  // Calm: the planet hardly changes, but near a tipping point it may still go. Settled: it stays.
+  // A lingering planet stays above 0.001 W/m2 except within 0.2 ppm of the CO2 edge at 0.90 x Sun
+  // (tools/false_calm.mjs, learnings/a-calm-planet-can-still-tip.md).
+  const CALM_IMBALANCE = 0.05, CALM_YEARS = 30;
+  const SETTLED_IMBALANCE = 0.001, SETTLED_YEARS = 10;
+  const LONG_STEP = 50 * YEAR, LONG_TOL = 2e-4, LONG_MAX = 200;   // C per step: see settle()
+
+  const fmt = (x, d = 1) => (Math.abs(x) < 0.5 * 10 ** -d ? 0 : x).toLocaleString('pl-PL', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const sunShare = m => 100 * m.solarConstant / S0;
+  const atToday = m => Math.abs(sunShare(m) - 100) <= 0.5;   // back at today's star, to 0.5%
+  const inputsOf = m => [m.solarConstant, m.obliquity, m.co2, m.cloud].join(' ');
+
+  // Long implicit steps towards the steady state, which does not depend on the step length
+  // (agrees with one-year steps: tests/run-checks.mjs).
+  function settle(m) {
+    for (let s = 0; s < LONG_MAX; s++) if (m.step(LONG_STEP) < LONG_TOL) return;
+  }
+
+  function copyOf(m) {
+    return new Model({ surface: m.surface, initialT: m.T, solarConstant: m.solarConstant, obliquity: m.obliquity, cloud: m.cloud, co2: m.co2 });
+  }
+
+  // Share of the planet painted as desert (deserts of the map included), in %.
+  function desertShare(m) {
+    const g = m.grid;
+    let a = 0;
+    for (let k = 0; k < g.n; k++) if (m.surface[k] === SURFACE.DESERT) a += g.area[Math.floor(k / g.nx)];
+    return 100 * a / (4 * Math.PI);
+  }
+
+  // Ice share between two absolute latitudes (degrees), by area.
+  function iceBetween(m, lo, hi) {
+    const g = m.grid;
+    let s = 0, a = 0;
+    for (let j = 0; j < g.ny; j++) {
+      const lat = Math.abs(g.lat[j]) * 180 / Math.PI;
+      if (lat < lo || lat > hi) continue;
+      for (let i = 0; i < g.nx; i++) { s += g.area[j] * P.iceFraction(m.T[j * g.nx + i]); a += g.area[j]; }
+    }
+    return s / a;
+  }
+  // The model's own test of an ice belt: ice at the equator, none at the poles.
+  const hasBelt = m => iceBetween(m, 0, 5) >= 0.1 && iceBetween(m, 80, 90) <= 0.01;
+
+  const LIST = [
+    {
+      id: 'freeze-earth', title: 'Zamroź Ziemię',
+      goal: 'Przyciemnij gwiazdę tak, żeby zamarzła cała planeta. Im mniejsza zmiana, tym lepiej. Liczy się najciemniejsza chwila, więc zmieniaj powoli i czekaj, aż planeta się ustali.',
+      hint: 'Schodź małymi krokami. Lód rośnie po każdym kroku i po chwili staje. Aż przy którymś kroku nie stanie.',
+      start: { map: 'earth', sun: 1, settle: true }, levers: ['lum'], brushes: ['look'],
+      check: (run, m, d) => d.iceCover >= FROZEN ? run.sunMin : null,
+      scoreText: s => `${fmt(s)}% światła`,
+      live: (run, m, d) => `Światło: teraz ${fmt(sunShare(m))}%, najciemniej ${fmt(run.sunMin)}% dzisiejszego. Lód: ${fmt(100 * d.iceCover, 0)}%.`,
+      winText: (run, m, d, s) => `Zamarzła! Wystarczyło ${fmt(s)}% dzisiejszego światła. Każdy nowy kawałek lodu odbijał więcej światła i chłodził planetę dalej, aż lód doszedł do równika. Teraz odbija ${fmt(100 * d.planetaryAlbedo, 0)}% światła, a przedtem ${fmt(100 * run.first.albedo, 0)}%.`,
+      answer: {
+        set: (m, v) => m.setSun(v * S0, m.obliquity), lo: 0.9, hi: 1, tol: 0.001, pastAtLo: true,
+        past: d => d.iceCover >= FROZEN,
+        text: v => `Model sprawdził to sam: ta Ziemia zamarza, gdy światła jest mniej niż około ${fmt(100 * v)}% dzisiejszego.`,
+      },
+    },
+    {
+      id: 'thaw', title: 'Odmroź śnieżkę',
+      goal: 'Ziemia jest cała zamarznięta, choć gwiazda świeci jak dziś. Rozjaśnij gwiazdę jak najmniej, żeby lód stopniał. Potem wróć do dzisiejszego światła (1,00 × Słońce) i poczekaj, aż planeta się ustali, z lodem poniżej 20%.',
+      hint: 'Kiedy lód puści, planeta szybko się nagrzewa. Jeśli oceany zrobią się za gorące, model się zatrzyma: wróć wtedy do dzisiejszego światła przyciskiem pod suwakiem i naciśnij Start.',
+      start: { map: 'earth', frozen: true, sun: 1, settle: true }, levers: ['lum'], brushes: ['look'], chart: 'trail', trailX: 'sun', lowIsBetter: true,
+      check: (run, m, d) => run.isSettled(m) && atToday(m) && d.iceCover < 0.2 ? run.sunMax : null,
+      // A button that puts the star back exactly: the slider has 1000 notches and the win 5 each way.
+      back: { lever: 'lum', value: 1, label: 'Dzisiejsze światło (1,00)' },
+      // What the player still has to do, said by the live line: without it a thawed planet at
+      // 1,006 x Sun settles and nothing is reported (the user's case, 2026-11-15).
+      next: (run, m, d, paused) => {
+        const thawed = Math.min(run.iceMin, d.iceCover) < 0.2;     // at some time in this attempt
+        if (run.iceMin < 0.9 && d.iceCover >= FROZEN) return 'Zamarzła z powrotem. Rozjaśnij gwiazdę jeszcze raz i wróć dopiero, gdy lód stopnieje.';
+        if (thawed && !atToday(m)) return 'Lód stopniał. Teraz wróć do dzisiejszego światła: naciśnij przycisk „Dzisiejsze światło”' + (paused ? ', a potem Start.' : '.');
+        if (thawed && d.iceCover < 0.2 && !run.isSettled(m)) return 'Światło jest znów dzisiejsze. ' + (paused ? 'Naciśnij Start i poczekaj, aż planeta się ustali.' : 'Poczekaj, aż planeta się ustali.');
+        return null;
+      },
+      scoreText: s => `${fmt(s)}% światła`,
+      live: (run, m, d) => `Światło: teraz ${fmt(sunShare(m))}%, najjaśniej ${fmt(run.sunMax)}% dzisiejszego. Lód: ${fmt(100 * d.iceCover, 0)}%. Średnio ${fmt(d.meanT)} °C.`,
+      winText: (run, m, d, s) => `Wróciła! Przy tym samym świetle, przy którym miała ${fmt(run.first.meanT)} °C, ma teraz ${fmt(d.meanT)} °C. Żeby ją odmrozić, trzeba było aż ${fmt(s)}% dzisiejszego światła, bo zamarznięta odbijała ${fmt(100 * run.first.albedo, 0)}% światła. Jedna gwiazda, dwa różne klimaty.`,
+      answer: {
+        set: (m, v) => m.setSun(v * S0, m.obliquity), lo: 1, hi: 1.2, tol: 0.001, pastAtLo: false,
+        past: d => d.iceCover < 0.5,
+        text: v => `Model sprawdził to sam: ta śnieżka puszcza dopiero przy około ${fmt(100 * v)}% dzisiejszego światła.`,
+      },
+    },
+    {
+      id: 'save-ocean', title: 'Ratuj ocean',
+      goal: 'Ta gwiazda daje 90% światła Słońca i ocean zacznie zamarzać, gdy tylko naciśniesz Start. Dodaj CO2, zanim lód dojdzie do równika. Liczy się najmniejsza ilość CO2, przy której planeta się ustali i nie zamarznie.',
+      hint: 'Czas płynie tu wolniej: krok to 1 miesiąc, a gdy lód stanie, przyspieszy do 1 roku. Kiedy uratujesz ocean, możesz powoli zmniejszać CO2 i szukać granicy. Blisko niej planeta długo się waha.',
+      start: { map: 'ocean', sun: 0.9, month: true }, levers: ['co2'], brushes: ['look'], lowIsBetter: true,
+      check: (run, m, d) => run.isSettled(m) && d.iceCover < 0.9 ? m.co2 : null,
+      lost: d => d.iceCover >= FROZEN,
+      scoreText: s => `${fmt(s, 0)} ppm`,
+      live: (run, m, d) => `CO2: ${fmt(m.co2, 0)} ppm. Lód: ${fmt(100 * d.iceCover, 0)}%. Średnio ${fmt(d.meanT)} °C.`,
+      winText: (run, m, d, s) => `Ocean uratowany przy ${fmt(s, 0)} ppm CO2! Planeta oddaje mniej ciepła, więc lód się zatrzymał: ${fmt(100 * d.iceCover, 0)}% planety jest pod lodem. Spróbuj zejść niżej.`,
+      lostText: 'Zamarzła, a przy zamarzniętej planecie więcej CO2 już nie wystarczy. Naciśnij Od nowa.',
+      answer: {
+        set: (m, v) => m.setCO2(v), lo: PARAMS.CO2_MIN, hi: PARAMS.CO2_MAX, log: true, tol: 0.01, pastAtLo: true,
+        past: d => d.iceCover >= FROZEN,
+        text: v => `Model sprawdził to sam: przy tej gwieździe ocean utrzyma się od około ${fmt(v, 0)} ppm CO2. Dziś jest go ${fmt(PARAMS.CO2_TODAY, 0)} ppm.`,
+      },
+    },
+    {
+      id: 'desert', title: 'Zamroź pustynią',
+      goal: 'Ta planeta to sam ocean, z lodem przy biegunach. Gwiazdy nie wolno ruszać. Namaluj pustynię, która odbija więcej światła niż ocean, tak żeby zamarzła cała planeta. Im mniej pustyni, tym lepiej. Ważne, gdzie malujesz i jaki kształt.',
+      hint: 'Malowanie na lodzie nic nie daje. Sprawdź, czy lepszy jest cienki pas wokół planety, czy jedna zwarta plama, i w którym miejscu.',
+      start: { map: 'ocean', sun: 0.95, settle: true }, levers: [], brushes: ['desert', 'ocean', 'look'], lowIsBetter: true,
+      check: (run, m, d) => d.iceCover >= FROZEN ? run.desertMax : null,
+      scoreText: s => `${fmt(s)}% pustyni`,
+      live: (run, m, d) => `Pustynia: teraz ${fmt(desertShare(m))}%, najwięcej ${fmt(run.desertMax)}% planety. Lód: ${fmt(100 * d.iceCover, 0)}%.`,
+      winText: (run, m, d, s) => `Zamarzła! Wystarczyła pustynia na ${fmt(s)}% planety. W tym modelu najmocniej działa zwarta plama przy równiku, gdzie światła jest najwięcej. Cienki pas robi niewiele: ogrzewają go sąsiednie piksele z obu stron.`,
+    },
+    {
+      id: 'belt', title: 'Pas lodu',
+      goal: 'Zrób planetę na opak: lód przy równiku, a przy biegunach ani trochę. Ustaw gwiazdę i nachylenie osi. Im więcej lodu utrzyma się w pasie, tym lepiej.',
+      hint: 'Poszukaj dużego nachylenia osi. Potem przyciemniaj gwiazdę.',
+      start: { map: 'ocean', sun: 1, settle: true }, levers: ['lum', 'tilt'], brushes: ['look'], view: 'temp',
+      // to 0.1 points, so that a belt still creeping by a hair is not a new record every year
+      check: (run, m, d) => run.isSettled(m) && d.iceCover < 0.5 && hasBelt(m) ? Math.round(1000 * d.iceCover) / 10 : null,
+      scoreText: s => `${fmt(s)}% lodu`,
+      live: (run, m, d) => `Lód: przy równiku ${fmt(100 * iceBetween(m, 0, 5), 0)}%, przy biegunach ${fmt(100 * iceBetween(m, 80, 90), 0)}%, razem ${fmt(100 * d.iceCover)}% planety.`,
+      winText: (run, m, d, s) => `Pas lodu się trzyma, ${fmt(s)}% planety! Przy tak dużym nachyleniu osi bieguny dostają w ciągu roku więcej światła niż równik, więc to równik marznie pierwszy. Spróbuj utrzymać więcej lodu.`,
+      lostText: 'Zamarzła cała planeta, a to nie pas. Naciśnij Od nowa.',
+      lost: d => d.iceCover >= FROZEN,
+    },
+    {
+      id: 'collapse', title: 'Załam pas lodu',
+      goal: 'Ta planeta ma wąski pas lodu przy równiku, a jej gwiazda daje 92% światła Słońca. Przechylaj oś i znajdź najmniejsze nachylenie, przy którym pas się załamie i zamarznie cała planeta. Liczy się największe nachylenie, przy którym płynął czas.',
+      hint: 'Blisko granicy planeta długo się waha. Lód rośnie bardzo wolno, a potem wszystko dzieje się naraz. Nie spiesz się.',
+      start: { map: 'ocean', sun: 0.92, tilt: 60, settle: true }, levers: ['tilt'], brushes: ['look'], view: 'temp', lowIsBetter: true,
+      check: (run, m, d) => d.iceCover >= FROZEN ? run.tiltMax : null,
+      scoreText: s => `${fmt(s)}°`,
+      live: (run, m, d) => `Nachylenie: teraz ${fmt(m.obliquity)}°, najwięcej ${fmt(run.tiltMax)}°. Lód: ${fmt(100 * d.iceCover)}%.`,
+      winText: (run, m, d, s) => `Załamał się przy ${fmt(s)}°! Większy pas odbija więcej światła, więc równik jest jeszcze zimniejszy i pas rośnie dalej. Blisko granicy to ochłodzenie prawie równoważy to, że zimniejsza planeta oddaje mniej ciepła w kosmos, dlatego tak długo się waha.`,
+      answer: {
+        set: (m, v) => m.setSun(m.solarConstant, v), lo: 60, hi: 90, tol: 0.1, pastAtLo: false,
+        past: d => d.iceCover >= FROZEN,
+        text: v => `Model sprawdził to sam: pas załamuje się powyżej około ${fmt(v)}°.`,
+      },
+    },
+  ];
+
+  // The planet a challenge starts from, settled if the challenge says so.
+  function startModel(ch) {
+    const s = ch.start, T0 = PARAMS.T_EARTH_OBSERVED, iceT = P.iceTemperature(0.99);
+    const earth = s.map === 'earth' ? E.earthPreset(SURFACE) : null;
+    let initialT = T0;
+    if (s.frozen) initialT = iceT;
+    else if (earth) initialT = Array.from(earth.iceSheet, x => x ? iceT : T0);
+    const m = new Model({ surface: earth ? earth.surface : undefined, initialT, solarConstant: s.sun * S0,
+      obliquity: s.tilt ?? PARAMS.OBLIQUITY_EARTH, co2: s.co2 ?? PARAMS.CO2_REF, cloud: 1 });
+    if (s.settle) { settle(m); m.time = 0; m.lastBudget = null; }
+    return m;
+  }
+
+  const isBetter = (ch, a, b) => b === null || b === undefined || (ch.lowIsBetter ? a < b : a > b);
+
+  // One attempt at a challenge. Records only what the planet lived through: the inputs at each
+  // step of the model, so moving a slider while time stands still costs nothing, and a dip
+  // that tips the planet counts even if the slider goes back afterwards.
+  class Run {
+    constructor(ch, m) {
+      const d = m.diagnostics();
+      this.ch = ch;
+      this.best = null;
+      this.lost = false;
+      this.first = { albedo: d.planetaryAlbedo, meanT: d.meanT };
+      this.sunMin = this.sunMax = sunShare(m);
+      this.tiltMax = m.obliquity;
+      this.desertMax = desertShare(m);
+      this.iceMin = d.iceCover;
+      this.key = null;
+      this.calmFrom = this.settledFrom = m.time;
+    }
+
+    // The map was painted: the planet has to show again that it has settled.
+    touched() { this.key = null; }
+
+    // Both ask about the inputs as they are now: a slider moved while time stands still counts.
+    calm(m) { return this.key === inputsOf(m) && m.time - this.calmFrom >= CALM_YEARS * YEAR; }
+    isSettled(m) { return this.key === inputsOf(m) && m.time - this.settledFrom >= SETTLED_YEARS * YEAR; }
+
+    // After each step of the model. Returns { score, improved } when the goal is met, else null.
+    observe(m, d) {
+      this.sunMin = Math.min(this.sunMin, sunShare(m));
+      this.sunMax = Math.max(this.sunMax, sunShare(m));
+      this.tiltMax = Math.max(this.tiltMax, m.obliquity);
+      this.desertMax = Math.max(this.desertMax, desertShare(m));
+      this.iceMin = Math.min(this.iceMin, d.iceCover);
+      const key = inputsOf(m), imbalance = Math.abs(d.absorbed - d.outgoing), changed = key !== this.key;
+      if (changed || imbalance >= CALM_IMBALANCE) this.calmFrom = m.time;
+      if (changed || imbalance >= SETTLED_IMBALANCE) this.settledFrom = m.time;
+      this.key = key;
+      this.lost = !!this.ch.lost && this.ch.lost(d);
+      const score = this.ch.check(this, m, d);
+      if (score === null) return null;
+      const improved = isBetter(this.ch, score, this.best);
+      if (improved) this.best = score;
+      return { score, improved };
+    }
+  }
+
+  // One probe of the search: does the planet at this lever value end past the edge? Long steps
+  // advance a lingering planet only a few years each, so one may still be moving at the last
+  // step. Then its imbalance tells the side: a tipping planet's grows, a settling one's shrinks
+  // (learnings/tipping-shows-as-a-growing-imbalance.md). Yields between steps.
+  function* probe(a, base, value) {
+    const m = copyOf(base), sizes = [];
+    a.set(m, value);
+    for (let s = 0; s < LONG_MAX; s++) {
+      const change = m.step(LONG_STEP), d = m.diagnostics();
+      if (a.past(d)) return true;
+      if (change < LONG_TOL) return false;
+      sizes.push(Math.abs(d.absorbed - d.outgoing));
+      yield;
+    }
+    return sizes[sizes.length - 1] > sizes[sizes.length - 11];
+  }
+
+  // The model's own answer, nothing stored: bisection on the lever, each probe a copy of the
+  // starting planet. Yields { done, of } after each probe (and nothing between the long steps,
+  // so the caller can pause); returns the edge.
+  function* askModel(ch) {
+    const a = ch.answer, base = startModel(ch);
+    let lo = a.lo, hi = a.hi, done = 0;
+    const width = () => a.log ? Math.log(hi / lo) : hi - lo;
+    const middle = () => a.log ? Math.sqrt(lo * hi) : (lo + hi) / 2;
+    const of = Math.ceil(Math.log2(width() / a.tol));
+    while (width() > a.tol) {
+      const mid = middle(), past = yield* probe(a, base, mid);
+      if (past === a.pastAtLo) lo = mid; else hi = mid;
+      yield { done: ++done, of };
+    }
+    return middle();
+  }
+  function answerNow(ch) {
+    const g = askModel(ch);
+    for (;;) { const r = g.next(); if (r.done) return r.value; }
+  }
+
+  return { LIST, FROZEN, startModel, Run, askModel, answerNow, isBetter, desertShare, iceBetween, hasBelt, settle };
+});
