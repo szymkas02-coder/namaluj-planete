@@ -1246,3 +1246,52 @@ Abstract only (CrossRef) or search summary; not read:
 - Fildier et al. 2023, AGU Advances, doi:10.1029/2023AV000880 (low-level radiative cooling in subsidence; search summary only).
 - Albright, Stevens, Wirth 2025, "Estimating near-surface specific humidity over the ocean", EGUsphere preprint, doi:10.5194/egusphere-2025-3551 (CC BY 4.0; search result only).
 - Not found or not reachable: Fanning and Weaver 1996 (EMBM, not located); Weaver et al. 2001, Atmosphere-Ocean 39, 361-428 (UVic ESCM; server https://terra.seos.uvic.ca unreachable); Lindzen and Hou 1988 (named in the brief; lookup failed, not read).
+
+## Session 22 (2026-12-19): why real deserts are warm (`TODO.md` §NEXT 5.2)
+Found by a literature search (subagent, Opus); quotes with locations, the observed desert-minus-ocean numbers and
+ranked designs in (a local copy, not public) (outside the repo), PDFs beside it, one folder
+each; its data scripts in (a local copy, not public). The list below is the subagent's, copied as
+it gave it. Not yet summarised in `learnings/`.
+
+Read in full or in the relevant parts (PDFs in this folder, outside the repo):
+- Wilber, Kratz, Gupta 1999, NASA/TP-1999-209362, NTRS 19990100634 (US Gov. work); Appendix B checked on the rendered page.
+- Byrne, O'Gorman 2013, J. Climate 26(12), 4000-4016, doi:10.1175/JCLI-D-12-00262.1, read as ch. 2 of Byrne 2014 PhD thesis
+  (MIT), https://pog.mit.edu/src/byrne_thesis_2014.pdf.
+- Byrne, O'Gorman 2013, Geophys. Res. Lett. 40, 5223-5227, doi:10.1002/grl.50971; https://pog.mit.edu/src/byrne_warming_contrast_relative_humidities_2013.pdf (© AGU).
+- Gunning, Nisancioglu, Capron, van de Wal 2025, Geosci. Model Dev. 18, 2479-2508, doi:10.5194/gmd-18-2479-2025, CC BY 4.0.
+- Stassen, Dommenget, Loveday 2019, Geosci. Model Dev. 12, 425-440, doi:10.5194/gmd-12-425-2019, CC BY 4.0.
+- Jin, Dickinson 2010, Environ. Res. Lett. 5, 044004, doi:10.1088/1748-9326/5/4/044004 ("OPEN ACCESS"; licence text not read).
+- Pierrehumbert, "A First Course in Climate" draft notes, https://users.physics.ox.ac.uk/~pierrehumbert/geo232/Notes.pdf
+  (not peer reviewed).
+- climlab `meridional_moist_diffusion.py` (MIT licence), Rose 2018, J. Open Source Softw. 3(24), 659,
+  doi:10.21105/joss.00659 (CC BY 4.0).
+- Data computations (mine, entries 6, 9, 14): CRU absolute (Jones et al. 1999), CERES EBAF 4.2.1, ISCCP-H 2000-2016, all
+  already in `SOURCES.md`.
+
+Abstract only (CrossRef or publisher page):
+- Huang, Chen, Flanner, Yang, Feldman, Kuo 2018, J. Climate 31(9), 3711-3727, doi:10.1175/JCLI-D-17-0125.1.
+- Chen, Huang, Chen, Flanner 2019, J. Climate 32(15), 4873-4890, doi:10.1175/JCLI-D-18-0615.1; conference abstract AMS 2019
+  Annual Meeting paper 352480 (via WebFetch; "up to 1.2 K").
+- Charney 1975, QJRMS 101(428), 193-202, doi:10.1002/qj.49710142802; Charney, Stone, Quirk 1975, Science 187(4175), 434-435,
+  doi:10.1126/science.187.4175.434.
+- Gamo 1996, Boundary-Layer Meteorol. 79(3), 265-278, doi:10.1007/BF00119441.
+- Evan, Flamant, Lavaysse, Kocha, Saci 2015, J. Climate 28(1), 108-123, doi:10.1175/JCLI-D-14-00039.1.
+- Becker, Stevens 2014, JAMES 6(4), 1205-1223, doi:10.1002/2014MS000369, CC BY-NC-ND 4.0.
+- Rochetin, Lintner, Findell, Sobel, Gentine 2014, J. Climate 27(23), 8611-8629, doi:10.1175/JCLI-D-13-00654.1.
+- Hwang, Frierson 2010, Geophys. Res. Lett. 37(24), doi:10.1029/2010GL045440.
+- Haywood, Allan, Culverwell, Slingo, Milton, Edwards, Clerbaux 2005, J. Geophys. Res. 110(D5), doi:10.1029/2004JD005232.
+- Abe, Abe-Ouchi, Sleep, Zahnle 2011, Astrobiology 11(5), 443-460, doi:10.1089/ast.2010.0545.
+- Romps 2017, J. Atmos. Sci. 74(12), 3891-3900, doi:10.1175/JAS-D-17-0102.1.
+
+Title/DOI only (verified on CrossRef, nothing read):
+- Dommenget, Flöter 2011, Clim. Dyn. 37(11-12), 2143-2165, doi:10.1007/s00382-011-1026-0.
+- Joshi, Gregory, Webb, Sexton, Johns 2008 (online 2007), Clim. Dyn. 30(5), 455-465, doi:10.1007/s00382-007-0306-1.
+- Pierrehumbert 1995, J. Atmos. Sci. 52(10), 1784-1806, doi:10.1175/1520-0469(1995)052<1784:TRFATL>2.0.CO;2.
+- Manabe 1969, Mon. Weather Rev. 97(11), 739-774, doi:10.1175/1520-0493(1969)097<0739:CATOC>2.3.CO;2.
+- Bolton 1980, Mon. Weather Rev. 108(7), 1046-1053, doi:10.1175/1520-0493(1980)108<1046:TCOEPT>2.0.CO;2.
+- Lawrence 2005, Bull. Amer. Meteor. Soc. 86(2), 225-234, doi:10.1175/BAMS-86-2-225.
+
+Seen in search results only, not checked: Bintanja 1997 (cited by ZEMBA for land W = 0.7); a 2022 J. Climate paper deriving
+the diffusive MSE flux (search summary; not identified); Yang et al. on Saharan dust TOA forcing from TRMM-CERES
+(https://arroma.uiowa.edu/docs/publication/paper_pdf/2003/xliu_IJRS_final_print.pdf, not read); Alamirew et al. / Fennec
+radiation budget papers (not located).
