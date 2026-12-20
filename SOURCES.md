@@ -1295,3 +1295,65 @@ Seen in search results only, not checked: Bintanja 1997 (cited by ZEMBA for land
 the diffusive MSE flux (search summary; not identified); Yang et al. on Saharan dust TOA forcing from TRMM-CERES
 (https://arroma.uiowa.edu/docs/publication/paper_pdf/2003/xliu_IJRS_final_print.pdf, not read); Alamirew et al. / Fennec
 radiation budget papers (not located).
+
+## Session 25 (2026-12-20): the review of the moist transport, and D_MOIST measured with the height term (`SCOPE.md` §Amendments 2026-12-20, session 25)
+- **The moist diffusivity, measured again: D_MOIST = 0.3298 W/m²/K** (north 0.3246, south 0.3344), in
+  `src/physics.js` since 2026-12-20 (user's choice after the review). `tools/moist_diffusivity.py` →
+  `tools/moist_diffusivity.json`, as session 24's entry below, with one term added to the observed moist static
+  energy: h/cp = T + (L/cp) r w*(T) + g z / cp. The observed temperatures are at the real height of the ground and the
+  model's ground is at sea level. Without the term the same script gives session 24's 0.3091 (north 0.3089, south
+  0.3086; stored as `D_moist_no_height`).
+- **The ground's height:** ISCCP-H HGM [`isccp_h`] (the files of session 19, (a local copy, not public)),
+  variable `eqheight` ("Equal-area cell mean topographic height", m, with `eqlat` and `eqarea`), read from the file of
+  2000-01. Area-weighted by 5° row: 2605, 1899, 1823 and 1229 m from 87.5 S to 72.5 S, global mean 241 m. The
+  dataset's own source for the topography was not looked up.
+- **g = 9.80665 m/s²:** NIST, "CODATA Value: standard acceleration of gravity", g_n = 9.806 65 m s⁻², standard
+  uncertainty "(exact)", "Source: 2022 CODATA" (https://physics.nist.gov/cgi-bin/cuu/Value?gn, read 2026-12-20).
+- **The height term of moist static energy,** h = cp T + L q + g z: the standard definition (e.g. Hwang and Frierson
+  2010 and climlab's docstring, session 24's entries, both of which diffuse it at one level). No new paper read.
+- The review's scripts: `tools/review_moist_transport/` (numbers in `DIARY.md` 2026-12-20, session 25).
+
+## Session 24 (2026-12-20): moist static energy transport and the humidity by surface (`SCOPE.md` §Amendments 2026-12-20, session 24)
+- **HadISDH**, measured 2 m humidity, monthly 5° grids (the model's own grid), files in
+  (a local copy, not public) (outside the repo), downloaded 2026-12-20 from
+  https://www.metoffice.gov.uk/hadobs/hadisdh/ (`downloadLAND.html`, `downloadMARINE.html`):
+  - land 4.6.1.2024f, `HadISDH.landRH.4.6.1.2024f_FLATgridHOM5by5_anoms9120.nc` (sha256 98a3c6a3...), variable
+    `rh_abs` ("monthly mean 2m relative humidity"). File's own attributes: "HadISDH is distributed under the Open
+    Government Licence: http://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/. The data are freely
+    available for use with attribution to the data providers. Please cite Willett et al.,(2014)". Willett, K. M., Dunn,
+    R. J. H., Thorne, P. W., Bell, S., de Podesta, M., Parker, D. E., Jones, P. D., Williams Jr., C. N. (2014), "HadISDH
+    land surface multi-variable humidity and temperature record for climate monitoring", Clim. Past 10, 1983-2006,
+    doi:10.5194/cp-10-1983-2014. Source of the station data: HadISD 3.4.1.2024f (Dunn et al. 2016) from NOAA NCEI's ISD
+    (Smith, Lott, Vose 2011, BAMS 92, 704-708, doi:10.1175/2011BAMS3015.1).
+  - marine 1.6.1.2024f, `HadISDH.marineRH.1.6.1.2024f_BClocalSHIP5by5both_anoms9120.nc` (sha256 de676069...), ships
+    from ICOADS 3.0.0 and 3.0.2; the file cites "Willett, Dunn, et al, 2020" (the page links
+    `Willettetal2020_HadISDHmarine.pdf`; the full reference not yet read: Willett et al. 2020, HadISDH.marine,
+    Earth Syst. Sci. Data, not checked). Licence: the download page says Open Government Licence UK; the marine file
+    has no licence attribute.
+  - Used: `tools/hadisdh_humidity_by_type.py` → `tools/hadisdh_humidity.json` → `NEAR_SURFACE_RH` in `src/physics.js`:
+    whole years 2000-2016, area-weighted over the Earth preset's cells of each type with every calendar month: ocean
+    **0.7953** (552 of 1707 cells), vegetation **0.6615** (436 of 511), desert **0.3929** (40 of 58), barren = tundra and
+    ice sheet **0.7441** (19 of 316: thin). Over the Sahara rows desert 36-43%, ocean 78-79%. ISCCP-H's satellite value
+    (sessions 20, 23) agrees over desert (38-42%) and is higher over the ocean (83-100%); the user chose HadISDH as the
+    direct measurement. Peixoto and Oort 1996's ~80% over the oceans (cited by Siler et al. 2018, session 21 list) is
+    the classic value it matches.
+- **The moist diffusivity, measured:** `tools/moist_diffusivity.py` → `tools/moist_diffusivity.json`: CERES EBAF
+  4.2.1's (session 19) implied northward transport, 2000-03 to 2016-12, global mean +0.850 W/m² removed, peak
+  5.78 PW at 35 N and 5.75 PW at 35 S (Trenberth and Caron 2001, "Estimates of Meridional Atmosphere and Ocean Heat
+  Transports", J. Climate 14(16), 3433-3443, verified on CrossRef 2026-12-20,
+  doi:10.1175/1520-0442(2001)014<3433:EOMAAO>2.0.CO;2, give about 5.8 PW: the method and number as commonly cited,
+  the paper not read this session); the gradient of h/cp from CRU absolute + HadCRUT5 2000-2016 per cell (session 19's
+  files) and `NEAR_SURFACE_RH` by the preset's map. Least squares over the row edges: **D_MOIST = 0.3091 W/m²/K**
+  (north 0.3089, south 0.3086); **replaced the same day by 0.3298, with the ground's height in the observed h
+  (session 25's entry above).** The same with temperature alone: north 0.684, south 0.492, global 0.572 (North et al.
+  1981's 0.649 was fitted to the north). Earth's radius 6371.000 km: NASA NSSDCA Earth Fact Sheet ("Volumetric mean
+  radius", checked on the page 2026-12-20).
+- **The formula:** h/cp = T + (L/cp) r w*(T), transport down the gradient of near-surface moist static energy:
+  climlab's `MeridionalMoistDiffusion` docstring (Rose 2018, session 22 list; MIT), Hwang and Frierson 2010, Siler et
+  al. 2018 (session 21 list). Spreading it with r by painted surface, on a map, is this project's own step (no
+  published 2-D model found doing it, (a local copy, not public)).
+- **Thermodynamic constants**, the same as the table's columns (PyRADS `pyrads/phys.py`, MIT, Datasets/code table;
+  used through `tools/olr_pyrads/olr_column.py`): L = 2.493e6 J/kg (`H2O.L_vaporization_TriplePoint`), cp = 1004
+  J/kg/K (`air.cp`), Rv = Rstar/18 with Rstar = 1000 k N_avogadro (k = 1.38065812e-23, N_avogadro = 6.022136736e23),
+  eps = 18/28.97 (molecular weights), e* = 611 Pa × exp(-(L/Rv)(1/T - 1/273.15)) (`get_satvps` with
+  `H2O.TriplePointP`, `H2O.TriplePointT`), over 1 bar of dry air (`ps_dry`).

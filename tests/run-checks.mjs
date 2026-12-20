@@ -60,7 +60,8 @@ const f = (x, d = 2) => x.toFixed(d);
 // sunlight (S0/4)(1 + S2 P2(x)), S2 = -0.477, fixed albedo 0.30, no ice. A pattern
 // cos^2(lat) cos(2 lon) added as local forcing tests heat spreading along longitude;
 // it is a degree-2 spherical harmonic, so its exact response is F / (6D + B).
-// Run with North's A + B T (linearOLR): the exact solution needs it; this checks the solver.
+// Run with North's A + B T (linearOLR) and North's D spreading T (moist: false): the exact
+// solution needs both; this checks the solver.
 function exactCheck(nx, ny) {
   const g = P.makeGrid(nx, ny), Q0 = PARAMS.S0_EARTH / 4, S2 = -0.477, alb = 0.30, F22 = 20;
   const { A, B, D } = PARAMS;
@@ -75,7 +76,7 @@ function exactCheck(nx, ny) {
   for (let i = 0; i < nx; i++) cos2.push((Math.sin(2 * (i + 1) * g.dlon) - Math.sin(2 * i * g.dlon)) / (2 * g.dlon));
   const local = new Float64Array(nx * ny);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) local[j * nx + i] = F22 * y22[j] * cos2[i];
-  const m = new Model({ nx, ny, initialT: 0, ice: false, albedo: alb, localForcing: local, linearOLR: true,
+  const m = new Model({ nx, ny, initialT: 0, ice: false, albedo: alb, localForcing: local, linearOLR: true, moist: false,
     insolation: p2.map(v => Q0 * (1 + S2 * v)) });
   m.spinUp(1e6 * YEAR, 1e-10, 10);
   let err = 0;
@@ -189,7 +190,8 @@ function northernHalf(m, zonal) {
 
 // 6. Events at the outgoing heat table's edges (SCOPE.md §Amendments, sessions 10 and 12),
 // played as on the page (each step stops at a limit): none for Earth's sun; a pixel past
-// 318 K without clouds; a stratosphere above 230 K at once under 1.4 x Sun without clouds;
+// 318 K without clouds at 2000 ppm (without clouds at C0 the moist transport keeps every
+// pixel below it, 2026-12-20); a stratosphere above 230 K at once under 1.4 x Sun without clouds;
 // under the page's dimmest star (0.5 x Sun at 1.6 AU) a pixel below 150 K, CO2 frost at
 // 2000 ppm, and at 1290 ppm the CO2-cooled stratosphere below the table's 125 K.
 function playUntilEvent(opts, years = 300) {
@@ -205,7 +207,7 @@ function playUntilEvent(opts, years = 300) {
   const e = oceanPlanet({}).d;
   const bright = new Model({ initialT: 15, solarConstant: 1.4 * S0, cloud: 0 }).diagnostics();
   const cases = [
-    ['no clouds', { cloud: 0 }, 'too-hot', d => d.maxT + P.KELVIN <= 318],
+    ['no clouds, 2000 ppm', { cloud: 0, co2: 2000 }, 'too-hot', d => d.maxT + P.KELVIN <= 318],
     ['dimmest star', { solarConstant: dim }, 'too-cold', d => d.minT + P.KELVIN >= 150],
     ['dimmest star, 2000 ppm', { solarConstant: dim, co2: 2000 }, 'co2-frost', d => d.minFrost >= 0],
     ['dimmest star, 1290 ppm', { solarConstant: dim, co2: 1290 }, 'too-cold', d => d.tstrat >= 125 && d.minFrost >= 0],
@@ -271,7 +273,7 @@ function playUntilEvent(opts, years = 300) {
   };
   const lines = [];
   let ok = true;
-  for (const [lum, dist, cloud] of [[1.3, 0.9, 0.5], [1.1, 1.0, 1.0]]) {
+  for (const [lum, dist, cloud] of [[1.3, 0.9, 0.5], [1.2, 1.0, 1.0]]) {   // 1.1 reached no limit once the transport moved moist energy (2026-12-20)
     const m = new Model({ initialT: 15 });
     m.setSun(0.75 * PARAMS.S0_EARTH, PARAMS.OBLIQUITY_EARTH);
     play(m, 300);
@@ -386,8 +388,8 @@ function playUntilEvent(opts, years = 300) {
     need(!won(g), `freeze-earth: 40 years of doing nothing do not win (ice ${f(100 * ice(g), 1)}%)`);
     sun(g, 0.95); advance(g, 150);
     need(!won(g) && ice(g) < 0.5, `freeze-earth: star 0.95 for 150 years does not win (ice ${f(100 * ice(g), 1)}%)`);
-    sun(g, 0.93); advance(g, 300, won);
-    need(won(g) && Math.abs(g.res.score - 93) < 1e-9, `freeze-earth: star 0.93 wins with 93% (${won(g) ? f(g.res.score) : 'no win'}, year ${f(g.m.time / YEAR, 0)})`);
+    sun(g, 0.91); advance(g, 300, won);
+    need(won(g) && Math.abs(g.res.score - 91) < 1e-9, `freeze-earth: star 0.91 wins with 91% (${won(g) ? f(g.res.score) : 'no win'}, year ${f(g.m.time / YEAR, 0)})`);
     const h = begin('freeze-earth');
     sun(h, 0.6); sun(h, 0.95); advance(h, 3);
     need(h.run.sunMin === 95, `freeze-earth: moving the slider while time stands still costs nothing (${h.run.sunMin})`);
@@ -395,7 +397,7 @@ function playUntilEvent(opts, years = 300) {
     need(Math.abs(h.run.sunMin - 80) < 1e-9, `freeze-earth: a dip that time ran through counts after the slider goes back (${f(h.run.sunMin)})`);
     const a = C.answerNow(byId('freeze-earth'));
     const below = yearly('freeze-earth', x => sun(x, a - 0.001), frozen), above = yearly('freeze-earth', x => sun(x, a + 0.001), frozen);
-    need(below >= C.FROZEN && above < 0.5, `freeze-earth: answer ${f(a, 4)}; yearly, 0.1 points below: ice ${f(100 * below, 1)}%, above: ${f(100 * above, 1)}%`);
+    need(below >= C.FROZEN && above < 0.9, `freeze-earth: answer ${f(a, 4)}; yearly, 0.1 points below: ice ${f(100 * below, 1)}%, above: ${f(100 * above, 1)}%`);
   }
   // Odmroź śnieżkę
   {
@@ -423,7 +425,7 @@ function playUntilEvent(opts, years = 300) {
       `thaw: back at today's star it wins with 115%, ${f(d.meanT)} C against Earth's ${f(earth.meanT)} C (${won(g) ? f(g.res.score) : 'no win'})`);
     const e = begin('thaw');
     need(next(e, true) === '', 'thaw: nothing to say before the player has done anything');
-    sun(e, 1.11); advance(e, 200, x => ice(x) < 0.8);
+    sun(e, 1.11); advance(e, 200, x => ice(x) < 0.95);   // below about 85% it thaws at today's star (moist transport)
     const left = ice(e);
     sun(e, 1); advance(e, 600, x => ice(x) >= C.FROZEN);
     need(!won(e) && ice(e) >= C.FROZEN && next(e).includes('Zamarzła z powrotem'),
@@ -452,15 +454,15 @@ function playUntilEvent(opts, years = 300) {
     // calm is not enough for a win. Just above the edge, the settled state is the planet's last.
     const edge = begin('save-ocean');
     let sawCalm = false;
-    edge.m.setCO2(1067);
-    advance(edge, 3000, x => { sawCalm = sawCalm || x.run.calm(x.m); return x.run.lost; });
-    need(sawCalm && !won(edge) && edge.run.lost, `save-ocean: 1067 ppm looks calm (${sawCalm}), freezes in year ${f(edge.m.time / YEAR, 0)}, and is never called a win`);
+    edge.m.setCO2(490.4);   // 0.3 ppm or less under the edge (D_MOIST 0.3298; it was 442 with 0.3091)
+    advance(edge, 4500, x => { sawCalm = sawCalm || x.run.calm(x.m); return x.run.lost; });
+    need(sawCalm && !won(edge) && edge.run.lost, `save-ocean: 490.4 ppm looks calm (${sawCalm}), freezes in year ${f(edge.m.time / YEAR, 0)}, and is never called a win`);
     const hold = begin('save-ocean');
-    hold.m.setCO2(1075);
+    hold.m.setCO2(491);
     advance(hold, 1500, won);
     const iceAtWin = ice(hold), yearAtWin = hold.m.time / YEAR;
     C.settle(hold.m);
-    need(won(hold) && Math.abs(ice(hold) - iceAtWin) < 0.005, `save-ocean: 1075 ppm wins in year ${f(yearAtWin, 0)} at ${f(100 * iceAtWin, 1)}% ice, and it stays (${f(100 * ice(hold), 1)}%)`);
+    need(won(hold) && Math.abs(ice(hold) - iceAtWin) < 0.005, `save-ocean: 491 ppm wins in year ${f(yearAtWin, 0)} at ${f(100 * iceAtWin, 1)}% ice, and it stays (${f(100 * ice(hold), 1)}%)`);
   }
   // Zamroź pustynią
   {
@@ -477,7 +479,7 @@ function playUntilEvent(opts, years = 300) {
     paint(h, lat => lat < 10, 72); advance(h, 300, won);
     need(!won(h), `desert: a thin band around the equator does not freeze it (${f(C.desertShare(h.m), 1)}% desert, ice ${f(100 * ice(h), 1)}%)`);
     const p = begin('desert');
-    paint(p, lat => lat < 30, 21);
+    paint(p, lat => lat < 20, 48);
     const share = C.desertShare(p.m);
     advance(p, 400, won);
     need(won(p) && Math.abs(p.res.score - share) < 1e-9, `desert: a smaller patch across the equator wins with its own area (${f(share, 1)}%, year ${f(p.m.time / YEAR, 0)})`);
@@ -487,8 +489,8 @@ function playUntilEvent(opts, years = 300) {
     const g = begin('belt');
     advance(g, 60);
     need(!won(g), `belt: caps at Earth's tilt do not count (ice ${f(100 * ice(g), 1)}%)`);
-    g.m.setSun(0.91 * PARAMS.S0_EARTH, 70); advance(g, 500, won);
-    need(won(g) && g.res.score > 3 && g.res.score < 10, `belt: star 0.91, tilt 70 wins (${won(g) ? f(g.res.score) : 'no win'}% ice, equator ${f(100 * C.iceBetween(g.m, 0, 5), 0)}%, poles ${f(100 * C.iceBetween(g.m, 80, 90), 0)}%)`);
+    g.m.setSun(0.915 * PARAMS.S0_EARTH, 70); advance(g, 500, won);
+    need(won(g) && g.res.score > 3 && g.res.score < 10, `belt: star 0.915, tilt 70 wins (${won(g) ? f(g.res.score) : 'no win'}% ice, equator ${f(100 * C.iceBetween(g.m, 0, 5), 0)}%, poles ${f(100 * C.iceBetween(g.m, 80, 90), 0)}%)`);
     const { Q } = g.m.sun;
     need(Q[35] > Q[18], `belt: the page's reason holds: at tilt 70 the pole gets more sunlight over a year than the equator (${f(Q[35], 0)} against ${f(Q[18], 0)} W/m2)`);
     const thin = begin('belt');

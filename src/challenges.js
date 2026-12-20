@@ -19,10 +19,13 @@
   const FROZEN = 0.99;            // ice share that counts as frozen over
   // Absorbed and outgoing heat this close (W/m2), for this long (years), at unchanged inputs.
   // Calm: the planet hardly changes, but near a tipping point it may still go. Settled: it stays.
-  // A lingering planet stays above 0.001 W/m2 except within 0.2 ppm of the CO2 edge at 0.90 x Sun
-  // (tools/false_calm.mjs, learnings/a-calm-planet-can-still-tip.md).
+  // A lingering planet stays above 0.0003 W/m2 except very close to the edge: at 0.90 x Sun, 490.4 ppm
+  // (0.3 ppm or less below the CO2 edge) never gets below 0.00064 and freezes in year 3523, while
+  // 490.7 ppm settles and stays (D_MOIST 0.3298, 2026-12-20; tools/review_moist_transport/settled_line.mjs).
+  // With D_MOIST 0.3091 the same held at 442 ppm (never below 0.00042), where a line of 0.001 had called
+  // it settled in year 984 (tools/false_calm.mjs, learnings/a-calm-planet-can-still-tip.md).
   const CALM_IMBALANCE = 0.05, CALM_YEARS = 30;
-  const SETTLED_IMBALANCE = 0.001, SETTLED_YEARS = 10;
+  const SETTLED_IMBALANCE = 0.0003, SETTLED_YEARS = 10;
   const LONG_STEP = 50 * YEAR, LONG_TOL = 2e-4, LONG_MAX = 200;   // C per step: see settle()
 
   const fmt = (x, d = 1) => (Math.abs(x) < 0.5 * 10 ** -d ? 0 : x).toLocaleString('pl-PL', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -90,7 +93,7 @@
       // 1,006 x Sun settles and nothing is reported (the user's case, 2026-11-15).
       next: (run, m, d, paused) => {
         const thawed = Math.min(run.iceMin, d.iceCover) < 0.2;     // at some time in this attempt
-        if (run.iceMin < 0.9 && d.iceCover >= FROZEN) return 'Zamarzła z powrotem. Rozjaśnij gwiazdę jeszcze raz i wróć dopiero, gdy lód stopnieje.';
+        if (run.iceMin < 0.95 && d.iceCover >= FROZEN) return 'Zamarzła z powrotem. Rozjaśnij gwiazdę jeszcze raz i wróć dopiero, gdy lód stopnieje.';
         if (thawed && !atToday(m)) return 'Lód stopniał. Teraz wróć do dzisiejszego światła: naciśnij przycisk „Dzisiejsze światło”' + (paused ? ', a potem Start.' : '.');
         if (thawed && d.iceCover < 0.2 && !run.isSettled(m)) return 'Światło jest znów dzisiejsze. ' + (paused ? 'Naciśnij Start i poczekaj, aż planeta się ustali.' : 'Poczekaj, aż planeta się ustali.');
         return null;
@@ -134,7 +137,7 @@
     {
       id: 'belt', title: 'Pas lodu',
       goal: 'Zrób planetę na opak: lód przy równiku, a przy biegunach ani trochę. Ustaw gwiazdę i nachylenie osi. Im więcej lodu utrzyma się w pasie, tym lepiej.',
-      hint: 'Poszukaj dużego nachylenia osi. Potem przyciemniaj gwiazdę.',
+      hint: 'Poszukaj dużego nachylenia osi. Potem przyciemniaj gwiazdę. Pas trzyma się tylko w bardzo wąskim zakresie światła: przyciemniaj po 0,001 i za każdym razem czekaj, aż planeta się ustali. O krok za daleko zamarznie cała planeta.',
       start: { map: 'ocean', sun: 1, settle: true }, levers: ['lum', 'tilt'], brushes: ['look'], view: 'temp',
       // to 0.1 points, so that a belt still creeping by a hair is not a new record every year
       check: (run, m, d) => run.isSettled(m) && d.iceCover < 0.5 && hasBelt(m) ? Math.round(1000 * d.iceCover) / 10 : null,

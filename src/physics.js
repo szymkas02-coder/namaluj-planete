@@ -4,10 +4,14 @@
 //
 // Per pixel:  C dT/dt = Q (1 - albedo) - OLR(T, CO2, Tstrat) + F + heat from neighbours
 // T in degrees C. Heat crosses pixel edges only (finite volume), so what leaves one pixel
-// enters its neighbour. The step is implicit in T: spreading, and the outgoing heat taken
-// as its value plus its slope times the change, both at the previous step (each pixel's
-// own slope in place of a single B). Albedo, heat capacity and the stratosphere
-// temperature come from the previous step. OLR is the PyRADS table in src/olr_table.js.
+// enters its neighbour. What spreads is the near-surface air's moist static energy,
+// h/cp = T + (L/cp) r w*(T), with r the near-surface humidity of the painted surface
+// (SCOPE.md §Amendments 2026-12-20, session 24): dry air over a desert holds less latent
+// heat, so energy flows into it even where it is warmer. The step is implicit: spreading
+// is solved for h, with h taken as its value plus its slope times the change, and the
+// outgoing heat likewise (each pixel's own slope in place of a single B), all at the
+// previous step. Albedo, heat capacity and the stratosphere temperature come from the
+// previous step. OLR is the PyRADS table in src/olr_table.js.
 
 (function (root, factory) {
   const table = typeof module === 'object' && module.exports ? require('./olr_table.js') : root.PlanetaOLRTable;
@@ -42,7 +46,20 @@
   const PARAMS = Object.freeze({
     A: 203.3, B: 2.09,               // W/m2, W/m2/C: North et al. 1981 eq. 7; now only for the
                                      //   exact-solution check (linearOLR) and the tools
-    D: 0.649,                        // W/m2/C: North et al. 1981, below eq. 30
+    D: 0.649,                        // W/m2/C: North et al. 1981, below eq. 30; spreads T, now
+                                     //   only for the exact-solution check (moist: false)
+    D_MOIST: 0.3298,                 // W/m2/C: spreads h/cp; measured, CERES EBAF's implied
+                                     //   transport over the observed gradient of h, 2000-2016,
+                                     //   the ground's height counted in the observed h
+                                     //   (tools/moist_diffusivity.py; user 2026-12-20)
+    // Water vapour, as the table's PyRADS columns (pyrads/phys.py, tools/olr_pyrads/olr_column.py):
+    // Clausius-Clapeyron with a constant latent heat, mixing ratio over 1 bar of dry air.
+    L_VAP: 2.493e6,                  // J/kg: H2O.L_vaporization_TriplePoint
+    CP_AIR: 1004,                    // J/kg/K: air.cp
+    R_VAP: 1000 * 1.38065812e-23 * 6.022136736e23 / 18,   // J/kg/K: Rstar / H2O.MolecularWeight
+    EPS_VAP: 18 / 28.97,             // H2O over air molecular weight
+    E_TRIPLE: 611, T_TRIPLE: 273.15, // Pa, K: H2O.TriplePointP, H2O.TriplePointT
+    P_DRY: 1e5,                      // Pa: the columns' dry air (ps_dry)
     C_LAND: 0.16 * 2.09 * YEAR,      // J/m2/C: North et al. 1981, C_L = 0.16 B years
     C_OCEAN: 4.7 * 2.09 * YEAR,      // J/m2/C: C_W = 4.7 B years (75 m mixed layer)
     S0_EARTH: 1361.0,                // W/m2: NASA NSSDCA Earth fact sheet
@@ -93,6 +110,20 @@
     const x = Math.min(Math.max(mu, 0), 1) / ALBEDO_STEP;
     const i = Math.min(Math.floor(x), tab.length - 2);
     return tab[i] + (x - i) * (tab[i + 1] - tab[i]);
+  }
+
+  // Near-surface (2 m air) relative humidity by surface, measured: HadISDH land 4.6.1 and
+  // marine 1.6.1 over the Earth preset's map, 2000-2016 (tools/hadisdh_humidity_by_type.py,
+  // tools/hadisdh_humidity.json; user 2026-12-20). A frozen pixel keeps its surface's value.
+  const NEAR_SURFACE_RH = Object.freeze([0.7953, 0.6615, 0.3929, 0.7441]);   // by SURFACE code
+
+  // Latent heat of saturated near-surface air in temperature units, (L/cp) w*(T), and its
+  // slope (per C), with T in C. Clausius-Clapeyron as the table's columns (PARAMS).
+  function moistEnergy(T) {
+    const p = PARAMS, Tk = T + KELVIN;
+    const e = p.E_TRIPLE * Math.exp(-(p.L_VAP / p.R_VAP) * (1 / Tk - 1 / p.T_TRIPLE));
+    const m = p.L_VAP / p.CP_AIR * p.EPS_VAP * e / p.P_DRY;
+    return [m, m * p.L_VAP / (p.R_VAP * Tk * Tk)];
   }
 
   // Share of the pixel's albedo that is ice, from 0 (warm) to 1 (frozen).
@@ -366,7 +397,8 @@
     // CO2's own effect), localForcing (W/m2 per pixel).
     // For the checks only: ice (false turns the ice albedo off), insolation (W/m2 per
     // row instead of the orbit), albedo (one planetary albedo everywhere), linearOLR
-    // (true: North's A + B T instead of the table, for the exact solution).
+    // (true: North's A + B T instead of the table, for the exact solution), moist (false:
+    // spread T with North's D instead of h with D_MOIST, for the exact solution).
     constructor(opts) {
       const nx = opts.nx ?? 72, ny = opts.ny ?? 36;
       this.grid = makeGrid(nx, ny);
@@ -381,6 +413,7 @@
       this.cloud = opts.cloud ?? 1;
       this.setCO2(opts.co2 ?? PARAMS.CO2_REF);
       this.linearOLR = opts.linearOLR ?? false;
+      this.moist = opts.moist ?? true;
       this.forcing = opts.forcing ?? 0;
       this.localForcing = opts.localForcing ? Float64Array.from(opts.localForcing) : null;
       this.ice = opts.ice ?? true;
@@ -398,7 +431,20 @@
       this._olr = new Float64Array(n);
       this._slope = new Float64Array(n);
       this._olrNew = new Float64Array(n);
+      this._h = new Float64Array(n);
+      this._hSlope = new Float64Array(n);
       this._curves = null; this._curvesKey = '';
+    }
+
+    // Near-surface moist static energy over cp (C) of every pixel at temperatures T, and
+    // its slope dh/dT; with moist false, h = T. The humidity follows the painted surface.
+    moistStaticEnergy(T, h, slope) {
+      for (let k = 0; k < this.grid.n; k++) {
+        if (!this.moist) { h[k] = T[k]; slope[k] = 1; continue; }
+        const r = NEAR_SURFACE_RH[this.surface[k]], [m, dm] = moistEnergy(T[k]);
+        h[k] = T[k] + r * m;
+        slope[k] = 1 + r * dm;
+      }
     }
 
     setCO2(c) {
@@ -490,26 +536,32 @@
     step(dt) {
       if (!(dt > 0)) throw new RangeError('dt must be positive');
       const g = this.grid, { nx, ny, n } = g, p = nx, w = p + 1;
-      const { D } = PARAMS;
+      const D = this.moist ? PARAMS.D_MOIST : PARAMS.D;
       const band = this._band, rhs = this._rhs, Tn = this._next, C = this._C, Q = this._absorbed;
       const T = this.T, Floc = this.localForcing, olr = this._olr, s = this._slope;
+      const h = this._h, hs = this._hSlope;
       this.surfaceState(T, Q, C);
       const tstrat = this.stratosphere(this.meanAbsorbed(Q));
       this.outgoing(T, tstrat, this.co2, olr, s);
+      this.moistStaticEnergy(T, h, hs);
+      // Unknown: each pixel's new h, x = h + hs (Tn - T). Storage and outgoing heat are
+      // a (C/dt + s)(x - h)/hs; spreading is D k (x_neighbour - x), so the matrix stays
+      // symmetric and what leaves one pixel enters its neighbour.
       band.fill(0);
       for (let j = 0; j < ny; j++) {
         const a = g.area[j], ew = D * g.kEW[j], ns = D * g.kNS[j], nn = D * g.kNS[j + 1];
         for (let i = 0; i < nx; i++) {
-          const k = j * nx + i;
-          band[k * w] = a * (C[k] / dt + s[k]) + 2 * ew + ns + nn;
+          const k = j * nx + i, c = a * (C[k] / dt + s[k]) / hs[k];
+          band[k * w] = c + 2 * ew + ns + nn;
           if (i > 0) band[k * w + 1] = -ew;                 // west neighbour
           if (i === nx - 1) band[k * w + nx - 1] = -ew;     // wraps to column 0
           if (j > 0) band[k * w + nx] = -ns;                // south neighbour
-          rhs[k] = a * (C[k] / dt * T[k] + Q[k] - olr[k] + s[k] * T[k] + this.forcing + (Floc ? Floc[k] : 0));
+          rhs[k] = c * h[k] + a * (Q[k] - olr[k] + this.forcing + (Floc ? Floc[k] : 0));
         }
       }
       choleskyBand(n, p, band);
       solveBand(n, p, band, rhs, Tn);
+      for (let k = 0; k < n; k++) Tn[k] = T[k] + (Tn[k] - h[k]) / hs[k];
 
       // Energy budget: heat stored must equal the net flux at the top of the step (outgoing
       // heat as the step takes it: value plus slope times the change), summed over the
@@ -622,7 +674,7 @@
   }
 
   return {
-    YEAR, KELVIN, PARAMS, SURFACE, ALBEDO_TABLE,
+    YEAR, KELVIN, PARAMS, SURFACE, ALBEDO_TABLE, NEAR_SURFACE_RH, moistEnergy,
     atmosphereFromFluxes, surfaceAlbedo, iceFraction, iceTemperature, planetaryAlbedo,
     co2Forcing, makeGrid, annualInsolation, Model, OLR_TABLE: TABLE, tableAt,
   };
