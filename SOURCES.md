@@ -1352,6 +1352,11 @@ radiation budget papers (not located).
   (session 25's entry above).** The same with temperature alone: north 0.684, south 0.492, global 0.572 (North et al.
   1981's 0.649 was fitted to the north). Earth's radius 6371.000 km: NASA NSSDCA Earth Fact Sheet ("Volumetric mean
   radius", checked on the page 2026-12-20).
+  **How well one D carries the transport** (since 2026-12-21, outside review finding 12; `fit_report` in the json): at
+  0.3298, D G against CERES's F has an rms of 0.91 PW over the 35 edges (peak 5.78 PW); largest misses at 10 N (+0.28
+  against +3.05 PW) and 5 N (-0.95 against +1.66); the flow runs against CERES at the equator (-0.70 against +0.17) and
+  at 5 N. Without the height term 1.17 PW (worst at 70 S, -4.87 against -1.61). Spreading near-surface h cannot carry
+  the northward flow there: the observed h rises northward up to the row at 7.5 N.
 - **The formula:** h/cp = T + (L/cp) r w*(T), transport down the gradient of near-surface moist static energy:
   climlab's `MeridionalMoistDiffusion` docstring (Rose 2018, session 22 list; MIT), Hwang and Frierson 2010, Siler et
   al. 2018 (session 21 list). Spreading it with r by painted surface, on a map, is this project's own step (no

@@ -166,8 +166,9 @@ function northernHalf(m, zonal) {
   report('Earth preset is believable (north: mean 14.9 +/- 5 C, equator to pole 42 +/- 10 C)',
     okMean && okGrad && r.converged && d.events.length === 0, [
       `${r.steps} one-year steps to equilibrium; events [${d.events}]`,
-      `north: mean ${f(nh.T0)} C ${okMean ? 'ok' : 'OUT'}; equator to pole ${f(-1.5 * nh.T2, 1)} C ${okGrad ? 'ok' : 'OUT'}`,
-      `whole planet: mean ${f(d.meanT)} C, equator to pole ${f(d.equatorToPole, 1)} C, planetary albedo ${f(d.planetaryAlbedo, 3)} (1964-1971: 0.304, Ellis and Vonder Haar 1976), ice cover ${f(d.iceCover, 3)}`,
+      `north: mean ${f(nh.T0)} C ${okMean ? 'ok' : 'OUT'}; equator to pole (-1.5 T2 fitted over 0-90 N, as North et al. 1981) ${f(-1.5 * nh.T2, 1)} C ${okGrad ? 'ok' : 'OUT'}`,
+      `the page's card, rows 0-5 minus rows 85-90 degrees, both hemispheres: ${f((d.zonal[m.grid.ny / 2 - 1] + d.zonal[m.grid.ny / 2]) / 2 - (d.zonal[0] + d.zonal[m.grid.ny - 1]) / 2, 1)} C`,
+      `whole planet: mean ${f(d.meanT)} C, equator to pole (-1.5 T2 over the whole sphere) ${f(d.equatorToPoleP2, 1)} C, planetary albedo ${f(d.planetaryAlbedo, 3)} (1964-1971: 0.304, Ellis and Vonder Haar 1976), ice cover ${f(d.iceCover, 3)}`,
       `absorbed ${f(d.absorbed)} W/m2, outgoing ${f(d.outgoing)} W/m2, stratosphere ${f(d.tstrat)} K`,
       `ice-sheet pixels still frozen: ${frozen} of ${sheets}; poles ${f(d.zonal[0], 1)} C (south), ${f(d.zonal[m.grid.ny - 1], 1)} C (north)`,
       `zonal mean, equator to north pole: ${Array.from(d.zonal.slice(m.grid.ny / 2)).map(v => f(v, 1)).join(' ')}`,
@@ -401,7 +402,7 @@ function playUntilEvent(opts, years = 300) {
   }
   report('uniform ocean planet is symmetric (limit 1e-9 C)', asym < 1e-9 && r.converged, [
     `${r.steps} one-year steps to equilibrium; symmetry error ${asym.toExponential(1)} C`,
-    `mean ${f(d.meanT)} C, equator to pole ${f(d.equatorToPole, 1)} C, planetary albedo ${f(d.planetaryAlbedo, 3)}, ice cover ${f(d.iceCover, 3)}`,
+    `mean ${f(d.meanT)} C, equator to pole (-1.5 T2 over the whole sphere) ${f(d.equatorToPoleP2, 1)} C, planetary albedo ${f(d.planetaryAlbedo, 3)}, ice cover ${f(d.iceCover, 3)}`,
   ]);
 }
 

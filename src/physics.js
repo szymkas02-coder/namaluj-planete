@@ -826,6 +826,9 @@
         }
       }
       // Legendre P2 coefficient of the zonal mean (North et al. 1981): T2 = 5/2 int T P2 dx.
+      // Three equator-to-pole measures differ (outside review 2026-12-20, finding 07): this one,
+      // -1.5 T2 over the whole sphere; check 3's, -1.5 T2 fitted over 0-90 N only, the one North et
+      // al.'s observed 42 C compares with; and the page's card, rows 0-5 minus rows 85-90 degrees.
       let T2 = 0;
       for (let j = 0; j < ny; j++) {
         const x0 = g.sinEdge[j], x1 = g.sinEdge[j + 1];
@@ -833,7 +836,7 @@
       }
       const total = 4 * Math.PI;
       const d = {
-        meanT: sumT / total, T2, equatorToPole: -1.5 * T2,
+        meanT: sumT / total, T2, equatorToPoleP2: -1.5 * T2,
         insolation: sumIn / total, absorbed: sumAbs / total,
         planetaryAlbedo: 1 - sumAbs / sumIn,
         // the forcing, global and local, counts as heat not given off: absorbed - outgoing is

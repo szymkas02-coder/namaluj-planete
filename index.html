@@ -194,7 +194,7 @@
           <p class="hint">Lód zostaje tylko tam, gdzie jest dość zimno. W cieple się roztopi i odsłoni to, co było pod spodem.</p>
           <p class="hint">Podgląd niczego nie maluje: dotknij piksela, a zobaczysz jego temperaturę i lód.</p>
           <p class="hint">Bez myszy: przejdź do mapy klawiszem Tab. Strzałki przesuwają kursor, Enter maluje pod nim, a strzałka z wciśniętym Shift maluje po drodze.</p>
-          <p class="hint">Pustynia odbija więcej światła niż ocean, a mimo to wychodzi tu cieplejsza od oceanu na tej samej szerokości. Nad suchą ziemią w powietrzu jest mało pary wodnej, więc wiatr przynosi tam ciepło z wilgotnych okolic. Tak jest też naprawdę: Sahara oddaje w kosmos więcej ciepła, niż dostaje od Słońca, a resztę przynosi jej powietrze. W tym modelu wychodzi trochę za ciepła.</p>
+          <p class="hint">Pustynia odbija więcej światła niż ocean, a mimo to wychodzi tu cieplejsza od oceanu na tej samej szerokości. W wilgotnym powietrzu część ciepła kryje się w parze wodnej. Nad suchą pustynią pary jest mało, więc to samo ciepło widać jako wyższą temperaturę. Naprawdę pustynie też są cieplejsze od oceanu, ale mniej: w tym modelu różnica wychodzi o dwa, trzy stopnie za duża. Zobacz, jak zmienia się temperatura, gdy powiększasz pustynię.</p>
           <p class="hint">Ziemia: kontynenty, pustynie, tundra i lądolody z mapy satelitarnej. Pola, łąki i sawanny są tu lasem, bo model ma tylko pięć rodzajów powierzchni. Lądolody Antarktydy i Grenlandii zaczynają zamarznięte. Model nie wie, że leżą wysoko, gdzie jest zimniej, więc ich brzegi mogą się roztopić.</p>
         </details>
       </div>
@@ -234,7 +234,7 @@
     <section class="charts">
       <div class="stats" id="stats" aria-live="polite">
         <div class="stat"><div class="label">Średnia temperatura</div><div class="value" id="s-mean">-</div></div>
-        <div class="stat"><div class="label">Równik cieplejszy od biegunów o</div><div class="value" id="s-grad">-</div></div>
+        <div class="stat"><div class="label">Równik cieplejszy od biegunów o</div><div class="value" id="s-grad">-</div><div class="label">pas przy równiku (0&nbsp;do&nbsp;5°) i pasy przy biegunach (85&nbsp;do&nbsp;90°)</div></div>
         <div class="stat"><div class="label">Lód</div><div class="value" id="s-ice">-</div></div>
         <div class="stat"><div class="label">Planeta odbija</div><div class="value" id="s-alb">-</div></div>
         <div class="stat"><div class="label">Czas</div><div class="value" id="s-time">-</div></div>
@@ -467,6 +467,8 @@ function line(lat, dash) {
   ctx.setLineDash(dash); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(map.width, y); ctx.stroke(); ctx.setLineDash([]);
 }
 
+// The card's own measure: rows 0-5 minus rows 85-90 degrees, both hemispheres (outside review
+// 2026-12-20, finding 07; the diagnostics' equatorToPoleP2 and check 3's north fit are others).
 function equatorMinusPoles(z) { return (z[NY / 2 - 1] + z[NY / 2]) / 2 - (z[0] + z[NY - 1]) / 2; }
 function renderStats() {
   $('s-mean').textContent = fmt(diag.meanT) + ' °C';

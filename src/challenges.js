@@ -26,7 +26,7 @@
   // it settled in year 984 (tools/false_calm.mjs, learnings/a-calm-planet-can-still-tip.md).
   const CALM_IMBALANCE = 0.05, CALM_YEARS = 30;
   const SETTLED_IMBALANCE = 0.0003, SETTLED_YEARS = 10;
-  const LONG_STEP = 50 * YEAR, LONG_TOL = 2e-4, LONG_MAX = 200;   // C per step: see settle()
+  const LONG_STEP = 50 * YEAR, LONG_TOL = 2e-4, LONG_MAX = 200;   // C per step: settle() only
   // A planet near a tipping point can look settled for thousands of years and still tip (outside
   // review 2026-12-20, finding 08: at 490.45 ppm "Ratuj ocean" was won in year 2064 and the planet
   // froze in year 5808). So a win that needs a settled planet waits for the model's own check: a
@@ -292,17 +292,20 @@
     }
   }
 
-  // One probe of the search: does the planet at this lever value end past the edge? Long steps
-  // advance a lingering planet only a few years each, so one may still be moving at the last
-  // step. Then its imbalance tells the side: a tipping planet's grows, a settling one's shrinks
-  // (learnings/tipping-shows-as-a-growing-imbalance.md). Yields between steps.
+  // One probe of the search: does the planet at this lever value end past the edge? It stops at
+  // the win check's rest (CONFIRM_TOL), which a planet lingering on the slow passage past a tipping
+  // point does not reach, so the search and the win check use one rule (session 27, the user's
+  // choice; learnings/long-steps-settle-falsely-near-a-tipping-point.md). The stop until
+  // 2026-12-21, 2e-4 C a step, gave the same four answers 1.3-1.6 times faster (tools/search_rest.mjs).
+  // Still moving after CONFIRM_MAX steps, its imbalance tells the side: a tipping planet's grows,
+  // a settling one's shrinks (learnings/tipping-shows-as-a-growing-imbalance.md). Yields between steps.
   function* probe(a, base, value) {
     const m = copyOf(base), sizes = [];
     a.set(m, value);
-    for (let s = 0; s < LONG_MAX; s++) {
+    for (let s = 0; s < CONFIRM_MAX; s++) {
       const change = m.step(LONG_STEP), d = m.diagnostics();
       if (a.past(d)) return true;
-      if (change < LONG_TOL) return false;
+      if (change < CONFIRM_TOL) return false;
       sizes.push(Math.abs(d.absorbed - d.outgoing));
       yield;
     }
