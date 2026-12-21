@@ -7,10 +7,10 @@
 // enters its neighbour. What spreads is the near-surface air's moist static energy,
 // h/cp = T + (L/cp) r w*(T), with r the near-surface humidity of the painted surface
 // (SCOPE.md §Amendments 2026-12-20, session 24): dry air over a desert holds less latent
-// heat, so energy flows into it even where it is warmer. The step is implicit: spreading
-// is solved for h, with h taken as its value plus its slope times the change, and the
-// outgoing heat likewise (each pixel's own slope in place of a single B), all at the
-// previous step. Albedo, heat capacity and the stratosphere temperature come from the
+// heat, so energy flows into it even where it is warmer. The step is implicit and solved
+// in full (Newton's method, Model.step): the heat stored is the integral of the heat
+// capacity from the old to the new temperature, and the outgoing heat and the spreading
+// of h are those of the new state. Albedo and the stratosphere temperature come from the
 // previous step. OLR is the PyRADS table in src/olr_table.js.
 
 (function (root, factory) {
@@ -112,7 +112,8 @@
     return tab[i] + (x - i) * (tab[i + 1] - tab[i]);
   }
 
-  // Near-surface (2 m air) relative humidity by surface, measured: HadISDH land 4.6.1 and
+  // Near-surface relative humidity by surface, measured (2 m air over land; ships' readings over
+  // the sea, SOURCES.md): HadISDH land 4.6.1 and
   // marine 1.6.1 over the Earth preset's map, 2000-2016 (tools/hadisdh_humidity_by_type.py,
   // tools/hadisdh_humidity.json; user 2026-12-20). A frozen pixel keeps its surface's value.
   const NEAR_SURFACE_RH = Object.freeze([0.7953, 0.6615, 0.3929, 0.7441]);   // by SURFACE code
@@ -129,6 +130,24 @@
   // Share of the pixel's albedo that is ice, from 0 (warm) to 1 (frozen).
   function iceFraction(T) {
     return 0.5 * (1 - Math.tanh((T - PARAMS.ICE_T_MID) / PARAMS.ICE_T_WIDTH));
+  }
+
+  // ln cosh(u), without overflow for large |u|.
+  function lnCosh(u) { const a = Math.abs(u); return a + Math.log1p(Math.exp(-2 * a)) - Math.LN2; }
+
+  // Heat taken up per square metre (J/m2) by ocean warming from T0 to T1 (C): the integral
+  // of its heat capacity, which falls to land's as the ice share f grows (North et al.
+  // 1981's C_L under ice): C = Co + f (Cl - Co), f = (1 - tanh u) / 2, u = (T - Tmid) / b,
+  // so the integral is (Co + Cl)(T1 - T0) / 2 + (Co - Cl) b ln(cosh u1 / cosh u0) / 2.
+  // Exact however far the ice share moves within a step. For a small change the log is
+  // taken as log1p(cosh d - 1 + tanh u0 sinh d), d = u1 - u0, so it keeps its digits.
+  function oceanHeatGain(T0, T1) {
+    const p = PARAMS, Co = p.C_OCEAN, Cl = p.C_LAND, b = p.ICE_T_WIDTH;
+    const u0 = (T0 - p.ICE_T_MID) / b, d = (T1 - T0) / b;
+    const lnRatio = Math.abs(d) < 1
+      ? Math.log1p(2 * Math.sinh(d / 2) ** 2 + Math.tanh(u0) * Math.sinh(d))
+      : lnCosh(u0 + d) - lnCosh(u0);
+    return 0.5 * (Co + Cl) * (T1 - T0) + 0.5 * (Co - Cl) * b * lnRatio;
   }
 
   // The temperature at which the ice share is `share` (inverse of iceFraction).
@@ -254,12 +273,14 @@
   const B667 = t => 1 / Math.expm1(1.4388 * 667 / t);
   const TST_B = OLR_TST.map(B667);
   const N_LOW = OLR_TST.filter(t => t <= ANVIL).length;      // Tstrat nodes up to the anvil
-  const I_TRAP = OLR_TS.indexOf(ANVIL), TS_TRAP = OLR_TS.slice(I_TRAP);
-  if (I_TRAP < 0 || N_LOW < 4 || OLR_TST.length !== N_LOW + 1) throw new Error('unexpected table layout');
+  if (OLR_TS.indexOf(ANVIL) < 0 || N_LOW < 4 || OLR_TST.length !== N_LOW + 1) throw new Error('unexpected table layout');
 
   // The table at one CO2 (ppm) and Tstrat (K, inside 125-230) as curves over the surface
-  // temperature: clear-sky OLR and the trapped heat as splines (the trap only from the anvil
-  // temperature up, where it starts at zero), the CO2 frost margin as a line.
+  // temperature: clear-sky OLR and the trapped heat as splines, the CO2 frost margin as a
+  // line. The trap is zero up to the cloud top, max(anvil, Tstrat), and a spline from zero
+  // there through the nodes above it, as tools/olr_pyrads/cover_refit.py, which fitted the
+  // cover: the nodes at or below the top are all zero, and a spline through them swung below
+  // zero between them (outside review 2026-12-20, finding 15).
   function tableCurves(co2, tstrat) {
     const L = Math.log(co2);
     let i = 0;
@@ -286,8 +307,9 @@
         frost[n] += wc * ((1 - v) * TABLE.frost[k][j][n] + v * TABLE.frost[k + 1][j][n]);
       }
     }
-    const trapY = trap.slice(I_TRAP);
-    return { clear, clearM: splineM(OLR_TS, clear), trapY, trapM: splineM(TS_TRAP, trapY), frost };
+    const top = Math.max(ANVIL, tstrat), trapX = [top], trapY = [0];
+    for (let n = 0; n < nT; n++) if (OLR_TS[n] > top) { trapX.push(OLR_TS[n]); trapY.push(trap[n]); }
+    return { clear, clearM: splineM(OLR_TS, clear), top, trapX, trapY, trapM: splineM(trapX, trapY), frost };
   }
 
   // Clear-sky OLR, its slope, trapped heat, its slope, frost margin at surface temperature
@@ -295,7 +317,7 @@
   function curvesAt(c, ts, out) {
     splineAt(OLR_TS, c.clear, c.clearM, ts);
     out[0] = SPL[0]; out[1] = SPL[1];
-    if (ts > ANVIL) { splineAt(TS_TRAP, c.trapY, c.trapM, ts); out[2] = SPL[0]; out[3] = SPL[1]; }
+    if (ts > c.top) { splineAt(c.trapX, c.trapY, c.trapM, ts); out[2] = SPL[0]; out[3] = SPL[1]; }
     else { out[2] = 0; out[3] = 0; }
     const n = OLR_TS.length, t = Math.min(Math.max(ts, OLR_TS[0]), OLR_TS[n - 1]);
     let i = 0;
@@ -357,6 +379,13 @@
     }
     return { Q, mu };
   }
+
+  // A step's energy equation is solved until no pixel is off by more than this (W/m2),
+  // far below any flux the page shows (Model.step).
+  const STEP_TOL = 1e-10;
+  // A Newton step is kept while the energy's slope along it has not turned uphill by more than
+  // this share of its starting (downhill) slope (Model.step).
+  const LS_SIGMA = 0.8;
 
   // Cholesky of a symmetric banded matrix in place. band[k*(p+1) + m] holds M(k, k-m).
   function choleskyBand(n, p, band) {
@@ -424,15 +453,22 @@
       this.time = 0;
       this.lastBudget = null;
       this._band = new Float64Array(n * (nx + 1));
-      this._rhs = new Float64Array(n);
       this._next = new Float64Array(n);
       this._C = new Float64Array(n);
       this._absorbed = new Float64Array(n);
       this._olr = new Float64Array(n);
       this._slope = new Float64Array(n);
-      this._olrNew = new Float64Array(n);
       this._h = new Float64Array(n);
       this._hSlope = new Float64Array(n);
+      this._gain = new Float64Array(n);
+      this._try = new Float64Array(n);
+      this._res = new Float64Array(n);
+      this._resTry = new Float64Array(n);
+      this._dx = new Float64Array(n);
+      this._diag = new Float64Array(n);
+      this._cgR = new Float64Array(n); this._cgZ = new Float64Array(n);
+      this._cgD = new Float64Array(n); this._cgQ = new Float64Array(n);
+      this._factorDt = 0;   // dt of the Cholesky factor held in _band, 0 = none
       this._curves = null; this._curvesKey = '';
     }
 
@@ -532,55 +568,195 @@
       }
     }
 
-    // One implicit step of dt seconds. Returns the largest temperature change (C).
-    step(dt) {
-      if (!(dt > 0)) throw new RangeError('dt must be positive');
-      const g = this.grid, { nx, ny, n } = g, p = nx, w = p + 1;
-      const D = this.moist ? PARAMS.D_MOIST : PARAMS.D;
-      const band = this._band, rhs = this._rhs, Tn = this._next, C = this._C, Q = this._absorbed;
-      const T = this.T, Floc = this.localForcing, olr = this._olr, s = this._slope;
-      const h = this._h, hs = this._hSlope;
-      this.surfaceState(T, Q, C);
-      const tstrat = this.stratosphere(this.meanAbsorbed(Q));
-      this.outgoing(T, tstrat, this.co2, olr, s);
-      this.moistStaticEnergy(T, h, hs);
-      // Unknown: each pixel's new h, x = h + hs (Tn - T). Storage and outgoing heat are
-      // a (C/dt + s)(x - h)/hs; spreading is D k (x_neighbour - x), so the matrix stays
-      // symmetric and what leaves one pixel enters its neighbour.
-      band.fill(0);
+    // Residual of the step's energy equation (W, per pixel on the unit sphere) at the
+    // temperatures X, from the step's start this.T: heat stored since the start plus
+    // outgoing heat, minus sunlight Q, forcing and the heat spread in from the neighbours.
+    // The new state is where it is zero on every pixel. Leaves the outgoing heat, its
+    // slope, h, its slope, the heat capacity and the heat gained at X in this._olr,
+    // _slope, _h, _hSlope, _C and _gain. Returns the largest residual in units of each
+    // pixel's tolerance (1 or less: solved): STEP_TOL per area, or the rounding of the
+    // pixel's own terms where that is larger (near the poles the spreading terms are large
+    // against the pixel's area, so the last digits of h decide there).
+    residual(X, dt, Q, tstrat, R) {
+      const g = this.grid, { nx, ny } = g, D = this.moist ? PARAMS.D_MOIST : PARAMS.D, p = PARAMS;
+      const T = this.T, olr = this._olr, s = this._slope, h = this._h, hs = this._hSlope;
+      const C = this._C, gain = this._gain, Floc = this.localForcing, EPS = 8 * Number.EPSILON;
+      this.outgoing(X, tstrat, this.co2, olr, s);
+      this.moistStaticEnergy(X, h, hs);
+      let worst = 0;
       for (let j = 0; j < ny; j++) {
         const a = g.area[j], ew = D * g.kEW[j], ns = D * g.kNS[j], nn = D * g.kNS[j + 1];
         for (let i = 0; i < nx; i++) {
-          const k = j * nx + i, c = a * (C[k] / dt + s[k]) / hs[k];
-          band[k * w] = c + 2 * ew + ns + nn;
+          const k = j * nx + i, hk = h[k], hw = h[i > 0 ? k - 1 : k + nx - 1], he = h[i < nx - 1 ? k + 1 : k - nx + 1];
+          let cMax;
+          if (this.surface[k] !== SURFACE.OCEAN) { C[k] = cMax = p.C_LAND; gain[k] = p.C_LAND * (X[k] - T[k]); }
+          else if (!this.ice) { C[k] = cMax = p.C_OCEAN; gain[k] = p.C_OCEAN * (X[k] - T[k]); }
+          else { C[k] = p.C_OCEAN + iceFraction(X[k]) * (p.C_LAND - p.C_OCEAN); cMax = p.C_OCEAN; gain[k] = oceanHeatGain(T[k], X[k]); }
+          const F = this.forcing + (Floc ? Floc[k] : 0);
+          let spread = ew * ((hw - hk) + (he - hk)), size = ew * (Math.abs(hw) + Math.abs(he) + 2 * Math.abs(hk));
+          if (j > 0) { spread += ns * (h[k - nx] - hk); size += ns * (Math.abs(h[k - nx]) + Math.abs(hk)); }
+          if (j < ny - 1) { spread += nn * (h[k + nx] - hk); size += nn * (Math.abs(h[k + nx]) + Math.abs(hk)); }
+          R[k] = a * (gain[k] / dt + olr[k] - Q[k] - F) - spread;
+          // Rounding of every term, and of X itself through the equation's slope.
+          size += a * (cMax * (Math.abs(X[k]) + Math.abs(T[k]) + 10) / dt + Math.abs(olr[k]) + Math.abs(Q[k]) + Math.abs(F))
+            + (a * s[k] + (2 * ew + ns + nn) * hs[k]) * Math.abs(X[k]);
+          worst = Math.max(worst, Math.abs(R[k]) / (a * STEP_TOL + EPS * size));
+        }
+      }
+      return worst;
+    }
+
+    // The residual's Jacobian, in the unknowns x = hs dT (the change of h), where it is
+    // symmetric: storage and outgoing heat a (C/dt + s)/hs on the diagonal, which this
+    // writes into c for the state of the last residual call, and spreading D k between
+    // neighbours, the same for every state. Positive definite: C, s (table check 12) and hs
+    // are positive.
+    jacobianDiagonal(dt, c) {
+      const g = this.grid, { nx, ny } = g, C = this._C, s = this._slope, hs = this._hSlope;
+      for (let j = 0; j < ny; j++) {
+        const a = g.area[j];
+        for (let i = 0; i < nx; i++) { const k = j * nx + i; c[k] = a * (C[k] / dt + s[k]) / hs[k]; }
+      }
+    }
+
+    // out = J v, the Jacobian with diagonal part c.
+    applyJacobian(c, v, out) {
+      const g = this.grid, { nx, ny } = g, D = this.moist ? PARAMS.D_MOIST : PARAMS.D;
+      for (let j = 0; j < ny; j++) {
+        const ew = D * g.kEW[j], ns = D * g.kNS[j], nn = D * g.kNS[j + 1];
+        for (let i = 0; i < nx; i++) {
+          const k = j * nx + i, vk = v[k];
+          let y = c[k] * vk + ew * (2 * vk - v[i > 0 ? k - 1 : k + nx - 1] - v[i < nx - 1 ? k + 1 : k - nx + 1]);
+          if (j > 0) y += ns * (vk - v[k - nx]);
+          if (j < ny - 1) y += nn * (vk - v[k + nx]);
+          out[k] = y;
+        }
+      }
+    }
+
+    // Cholesky factor of the Jacobian with diagonal part c, into this._band.
+    factor(dt, c) {
+      const g = this.grid, { nx, ny, n } = g, p = nx, w = p + 1, band = this._band;
+      const D = this.moist ? PARAMS.D_MOIST : PARAMS.D;
+      band.fill(0);
+      for (let j = 0; j < ny; j++) {
+        const ew = D * g.kEW[j], ns = D * g.kNS[j], nn = D * g.kNS[j + 1];
+        for (let i = 0; i < nx; i++) {
+          const k = j * nx + i;
+          band[k * w] = c[k] + 2 * ew + ns + nn;
           if (i > 0) band[k * w + 1] = -ew;                 // west neighbour
           if (i === nx - 1) band[k * w + nx - 1] = -ew;     // wraps to column 0
           if (j > 0) band[k * w + nx] = -ns;                // south neighbour
-          rhs[k] = c * h[k] + a * (Q[k] - olr[k] + this.forcing + (Floc ? Floc[k] : 0));
         }
       }
+      this._factorDt = 0;
       choleskyBand(n, p, band);
-      solveBand(n, p, band, rhs, Tn);
-      for (let k = 0; k < n; k++) Tn[k] = T[k] + (Tn[k] - h[k]) / hs[k];
+      this._factorDt = dt;
+    }
 
-      // Energy budget: heat stored must equal the net flux at the top of the step (outgoing
-      // heat as the step takes it: value plus slope times the change), summed over the
-      // planet (spreading only moves heat, so it cancels). The difference is solver error.
-      // `linearization` is how far the true outgoing heat at the new state lies from the
-      // step's (zero at equilibrium; it shrinks with the change per step).
-      let stored = 0, net = 0, maxChange = 0, lin = 0;
-      const olrNew = this._olrNew;
-      this.outgoing(Tn, tstrat, this.co2, olrNew);
+    // Solves J y = b (J with diagonal part c) by conjugate gradients, preconditioned by the
+    // Cholesky factor held in _band: the Jacobian of an earlier state, which differs only on
+    // the diagonal, so a few iterations reach the answer. Returns the iterations taken, or
+    // -1 if maxIt leave the residual above rtol times b. The defaults ask only for a rough
+    // Newton direction (an inexact Newton method): the step still drives the full residual
+    // to STEP_TOL, so they change the speed, not the answer. Timed on the Earth preset,
+    // one step per frame as on the page, 2026-12-20: steps of a year or a month took a
+    // median 8 to 14 ms against 16 to 17 ms with the step solved as a straight line;
+    // tighter settings took longer.
+    conjugateGradient(c, b, y, rtol = 1e-3, maxIt = 3) {
+      const n = this.grid.n, p = this.grid.nx, r = this._cgR, z = this._cgZ, d = this._cgD, q = this._cgQ;
+      let bb = 0;
+      for (let k = 0; k < n; k++) { y[k] = 0; r[k] = b[k]; bb += b[k] * b[k]; }
+      if (bb === 0) return 0;
+      solveBand(n, p, this._band, r, z);
+      let rz = 0;
+      for (let k = 0; k < n; k++) { d[k] = z[k]; rz += r[k] * z[k]; }
+      for (let it = 1; it <= maxIt; it++) {
+        this.applyJacobian(c, d, q);
+        let dq = 0;
+        for (let k = 0; k < n; k++) dq += d[k] * q[k];
+        const alpha = rz / dq;
+        let rr = 0;
+        for (let k = 0; k < n; k++) { y[k] += alpha * d[k]; r[k] -= alpha * q[k]; rr += r[k] * r[k]; }
+        if (rr <= rtol * rtol * bb) return it;
+        solveBand(n, p, this._band, r, z);
+        let rzNew = 0;
+        for (let k = 0; k < n; k++) rzNew += r[k] * z[k];
+        const beta = rzNew / rz;
+        rz = rzNew;
+        for (let k = 0; k < n; k++) d[k] = z[k] + beta * d[k];
+      }
+      return -1;
+    }
+
+    // One implicit step of dt seconds. Returns the largest temperature change (C).
+    // The new state solves the full energy equation (residual) by Newton's method. Each
+    // Newton direction comes from conjugate gradients preconditioned by a Cholesky factor
+    // kept from earlier steps, and from a factor taken afresh at the current state when that
+    // does not converge, when dt is more than twice off the factor's, or when the line search
+    // refuses the conjugate-gradient direction. In the unknowns h the equation is the
+    // gradient of a strictly convex energy, so the step has one solution for any dt, and a
+    // Newton step is halved until the energy's slope along it, R . dh, has not turned uphill
+    // by more than LS_SIGMA of its downhill start (no residual norm serves: next to the
+    // poles a full Newton step can raise every norm and still be right; outside review of
+    // the solver, 2026-12-20). So a pixel painted far from its neighbours' temperature
+    // cannot overshoot: the iteration ends only where storage, outgoing heat and spreading
+    // balance at the new state.
+    step(dt) {
+      if (!(dt > 0)) throw new RangeError('dt must be positive');
+      const g = this.grid, { nx, n } = g, p = nx, Q = this._absorbed, T = this.T, hs = this._hSlope;
+      let X = this._next, Xt = this._try, R = this._res, Rt = this._resTry;
+      const dx = this._dx, c = this._diag, Floc = this.localForcing, dh = this._cgZ;
+      this.surfaceState(T, Q, this._C);
+      const tstrat = this.stratosphere(this.meanAbsorbed(Q));
+      X.set(T);
+      let worst = this.residual(X, dt, Q, tstrat, R), evaluations = 1, factors = 0, cg = 0, exact = false;
+      while (worst > 1) {
+        this.jacobianDiagonal(dt, c);
+        for (let k = 0; k < n; k++) Rt[k] = -R[k];
+        const f = this._factorDt / dt, it = !exact && f > 0.5 && f < 2 ? this.conjugateGradient(c, Rt, dx) : -1;
+        const wasCG = it >= 0;
+        if (wasCG) cg += it;
+        else { this.factor(dt, c); factors++; solveBand(n, p, this._band, Rt, dx); }
+        exact = false;
+        // The equation is the gradient of a convex energy in h (its Jacobian is symmetric and
+        // positive definite), so a direction is judged by the energy's slope along it, R . dh:
+        // negative at the start, and the step is kept while that slope has not turned far uphill.
+        let size = 0, g0 = 0;
+        for (let k = 0; k < n; k++) { g0 += R[k] * dx[k]; dh[k] = dx[k]; dx[k] /= hs[k]; size = Math.max(size, Math.abs(dx[k]) / (1 + Math.abs(X[k]))); }
+        if (size < 1e-14) break;   // the change is below the last digit of every temperature
+        let lambda = 1, wt, ok = false;
+        for (let halving = 0; halving <= 40; halving++, lambda *= 0.5) {
+          for (let k = 0; k < n; k++) Xt[k] = X[k] + lambda * dx[k];
+          wt = this.residual(Xt, dt, Q, tstrat, Rt); evaluations++;
+          if (worst < 100) { ok = wt < worst; break; }
+          let g = 0;
+          for (let k = 0; k < n; k++) g += Rt[k] * dh[k];
+          if (wt <= 1 || g <= -LS_SIGMA * g0) { ok = true; break; }
+          if (wasCG) break;
+        }
+        if (ok) { [X, Xt] = [Xt, X]; [R, Rt] = [Rt, R]; worst = wt; }
+        else if (wasCG && worst >= 100) { this.residual(X, dt, Q, tstrat, R); evaluations++; exact = true; continue; }
+        else if (worst < 100) {   // Newton's own full step gains nothing this close: rounding decides
+          this.residual(X, dt, Q, tstrat, R); evaluations++; break;
+        }
+        else throw new Error(`the step did not converge: residual ${worst.toExponential(2)} times the tolerance`);
+        if (evaluations > 400) throw new Error(`the step did not converge in ${evaluations} evaluations`);
+      }
+
+      // Energy budget: heat stored (the integral of the heat capacity) must equal the net
+      // flux at the top, summed over the planet (spreading only moves heat, so it cancels).
+      // The difference is what the solver leaves of the residual.
+      let stored = 0, net = 0, maxChange = 0;
       for (let k = 0; k < n; k++) {
-        const a = g.area[Math.floor(k / nx)], step = olr[k] + s[k] * (Tn[k] - T[k]);
-        stored += a * C[k] * (Tn[k] - T[k]) / dt;
-        net += a * (Q[k] - step + this.forcing + (Floc ? Floc[k] : 0));
-        lin += a * (olrNew[k] - step);
-        maxChange = Math.max(maxChange, Math.abs(Tn[k] - T[k]));
+        const a = g.area[Math.floor(k / nx)];
+        stored += a * this._gain[k] / dt;
+        net += a * (Q[k] - this._olr[k] + this.forcing + (Floc ? Floc[k] : 0));
+        maxChange = Math.max(maxChange, Math.abs(X[k] - T[k]));
       }
       const total = 4 * Math.PI;
-      this.lastBudget = { stored: stored / total, net: net / total, residual: (stored - net) / total, linearization: lin / total };
-      T.set(Tn);
+      this.lastBudget = { stored: stored / total, net: net / total, residual: (stored - net) / total, evaluations, factors, cg };
+      T.set(X);
       this.time += dt;
       return maxChange;
     }
@@ -590,20 +766,23 @@
     // and the model stops at the last valid state, so a thaw that crosses a limit within
     // one step is not thrown away. Shorter steps here only find the crossing; stability
     // never needs them (the step is implicit). Returns { event, taken (s), over } where
-    // over is the diagnostics of the full step past the limit.
+    // over is the diagnostics of the shortest step found past the limit, and event the
+    // first of its events: the limit crossed first, even when the full step crossed two.
+    // The state returned is the very one tested within the limits (kept, not recomputed).
     stepWithinLimits(dt, tries = 12) {
       const start = Float64Array.from(this.T), t0 = this.time;
       this.step(dt);
-      const over = this.diagnostics();
+      let over = this.diagnostics();
       if (!over.events.length) return { event: null, taken: dt, over: null };
-      let lo = 0, hi = dt;
+      let lo = 0, hi = dt, good = null, goodBudget = null;
       for (let i = 0; i < tries; i++) {
         const mid = 0.5 * (lo + hi);
         this.T.set(start); this.time = t0; this.step(mid);
-        if (this.diagnostics().events.length) hi = mid; else lo = mid;
+        const d = this.diagnostics();
+        if (d.events.length) { hi = mid; over = d; }
+        else { lo = mid; good = Float64Array.from(this.T); goodBudget = this.lastBudget; }
       }
-      this.T.set(start); this.time = t0; this.lastBudget = null;
-      if (lo > 0) this.step(lo);
+      this.T.set(good ?? start); this.time = t0 + lo; this.lastBudget = goodBudget;
       return { event: over.events[0], taken: lo, over };
     }
 
@@ -621,11 +800,14 @@
       const olr = new Float64Array(n), slope = new Float64Array(n), frost = new Float64Array(n);
       this.outgoing(this.T, tstrat, this.co2, olr, slope, frost);
       // The CO2's effect: the same planet at C0 (no stratosphere cooling) gives off this
-      // much more heat (W/m2); Etminan's forcing in the table's own terms.
-      const olr0 = new Float64Array(n);
-      if (!this.linearOLR) this.outgoing(this.T, this.stratosphere(absMean, PARAMS.CO2_REF), PARAMS.CO2_REF, olr0);
+      // much more heat (W/m2); Etminan's forcing in the table's own terms. Null when that
+      // planet's stratosphere is outside the table (outside review 2026-12-20, finding 04:
+      // at 1.35 x Sun and 2000 ppm the planet is inside and its C0 twin is not).
+      const olr0 = new Float64Array(n), tstrat0 = this.stratosphere(absMean, PARAMS.CO2_REF);
+      const known0 = tstrat0 >= OLR_TST[0] && tstrat0 <= OLR_TST[OLR_TST.length - 1];
+      if (!this.linearOLR) this.outgoing(this.T, tstrat0, PARAMS.CO2_REF, olr0);
       const zonal = new Float64Array(ny);
-      let sumT = 0, sumIn = 0, sumAbs = 0, sumOLR = 0, sumOLR0 = 0, sumIce = 0;
+      let sumT = 0, sumIn = 0, sumAbs = 0, sumOLR = 0, sumOLR0 = 0, sumIce = 0, sumLoc = 0;
       let minT = Infinity, maxT = -Infinity, minSlope = Infinity, minFrost = Infinity;
       for (let j = 0; j < ny; j++) {
         const a = g.area[j];
@@ -637,6 +819,7 @@
           sumAbs += a * absorbed[k];
           sumOLR += a * olr[k];
           sumOLR0 += a * olr0[k];
+          if (this.localForcing) sumLoc += a * this.localForcing[k];
           sumIce += a * (this.ice ? iceFraction(this.T[k]) : 0);
           minT = Math.min(minT, this.T[k]); maxT = Math.max(maxT, this.T[k]);
           minSlope = Math.min(minSlope, slope[k]); minFrost = Math.min(minFrost, frost[k]);
@@ -653,8 +836,11 @@
         meanT: sumT / total, T2, equatorToPole: -1.5 * T2,
         insolation: sumIn / total, absorbed: sumAbs / total,
         planetaryAlbedo: 1 - sumAbs / sumIn,
-        outgoing: sumOLR / total - this.forcing,
-        co2Effect: this.linearOLR ? 0 : (sumOLR0 - sumOLR) / total,
+        // the forcing, global and local, counts as heat not given off: absorbed - outgoing is
+        // the whole balance, as the step's (outside review 2026-12-20, finding 19)
+        olr: sumOLR / total, forcing: this.forcing + sumLoc / total,
+        outgoing: sumOLR / total - this.forcing - sumLoc / total,
+        co2Effect: this.linearOLR ? 0 : known0 ? (sumOLR0 - sumOLR) / total : null,
         iceCover: sumIce / total, zonal,
         tstrat,                              // K
         minT, maxT, minSlope, minFrost,      // C, C, W/m2/C, K

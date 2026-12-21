@@ -1314,7 +1314,8 @@ radiation budget papers (not located).
 - The review's scripts: `tools/review_moist_transport/` (numbers in `DIARY.md` 2026-12-20, session 25).
 
 ## Session 24 (2026-12-20): moist static energy transport and the humidity by surface (`SCOPE.md` §Amendments 2026-12-20, session 24)
-- **HadISDH**, measured 2 m humidity, monthly 5° grids (the model's own grid), files in
+- **HadISDH**, measured near-surface humidity (2 m air over land; ships' readings over the sea, see the marine
+  file below), monthly 5° grids (the model's own grid), files in
   (a local copy, not public) (outside the repo), downloaded 2026-12-20 from
   https://www.metoffice.gov.uk/hadobs/hadisdh/ (`downloadLAND.html`, `downloadMARINE.html`):
   - land 4.6.1.2024f, `HadISDH.landRH.4.6.1.2024f_FLATgridHOM5by5_anoms9120.nc` (sha256 98a3c6a3...), variable
@@ -1329,7 +1330,10 @@ radiation budget papers (not located).
     from ICOADS 3.0.0 and 3.0.2; the file cites "Willett, Dunn, et al, 2020" (the page links
     `Willettetal2020_HadISDHmarine.pdf`; the full reference not yet read: Willett et al. 2020, HadISDH.marine,
     Earth Syst. Sci. Data, not checked). Licence: the download page says Open Government Licence UK; the marine file
-    has no licence attribute.
+    has no licence attribute. Its variable is "Monthly Mean Relative Humidity", with no height: the outside review of
+    2026-12-20 (finding 13) says the ships' readings are brought to about 10 m, citing Willett et al. 2020, ESSD 12,
+    2853, https://essd.copernicus.org/articles/12/2853/2020/, sect. 3.3.2 (not yet read here), and the download page
+    https://www.metoffice.gov.uk/hadobs/hadisdh/downloadMARINE.html; so "near-surface", not "2 m", for the sea.
   - Used: `tools/hadisdh_humidity_by_type.py` → `tools/hadisdh_humidity.json` → `NEAR_SURFACE_RH` in `src/physics.js`:
     whole years 2000-2016, area-weighted over the Earth preset's cells of each type with every calendar month: ocean
     **0.7953** (552 of 1707 cells), vegetation **0.6615** (436 of 511), desert **0.3929** (40 of 58), barren = tundra and

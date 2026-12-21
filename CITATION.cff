@@ -4,8 +4,8 @@ title: "Namaluj planetę: an interactive planet climate model for the browser"
 authors:
   - family-names: "Kłapiński"
     given-names: "Szymon"
-version: "2026.12.20"
-date-released: "2026-12-20"
+version: "2026.12.21"
+date-released: "2026-12-21"
 license: MIT
 repository-code: "https://github.com/szymkas02-coder/namaluj-planete"
 url: "https://szymkas02-coder.github.io/namaluj-planete/"

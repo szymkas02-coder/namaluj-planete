@@ -102,6 +102,7 @@
   #ch-card { margin-bottom: 16px; }
   #ch-list button { text-align: left; }
   .ch-best { display: block; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .ch-old { display: block; font-size: 11px; color: var(--ink-2); opacity: 0.75; font-variant-numeric: tabular-nums; }
   #ch-panel { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); max-width: 760px; }
   #ch-panel p { margin: 0 0 8px; }
   #ch-levers:empty { display: none; }
@@ -369,10 +370,12 @@ function evaluate() {
 // The events at the edges of the outgoing heat table (318 K, 150 K, a stratosphere of
 // 125 to 230 K, CO2 frost; SCOPE.md §Amendments, sessions 10 and 12).
 const EVENT_TEXT = {
+  // The stratosphere past the table's top, 230 K: the model's limit, which moves with CO2
+  // (outside review 2026-12-20, finding 05; user's choice: say so, and extend the table).
   'runaway': d => ['Planeta pochłania za dużo światła.',
-    `Planeta pochłania ${fmt(d.absorbed, 0)} W/m² światła. Tyle ciepła jej powietrze nie odda w kosmos, póki oceany są chłodniejsze niż 45 °C, więc musiałyby się nagrzać jeszcze bardziej. Dalej ten model nie umie liczyć. Przyciemnij gwiazdę, odsuń planetę albo dodaj chmur, potem naciśnij Start.`],
-  'too-hot': () => ['Oceany robią się za gorące.',
-    'Gdzieś na planecie jest cieplej niż 45 °C. Wtedy pary wodnej w powietrzu jest już tak dużo, że powietrze robi się coraz wilgotniejsze, a planeta może się zagotować. Dalej ten model nie umie liczyć. Przyciemnij gwiazdę, odsuń planetę, dodaj chmur albo zmniejsz CO2, potem naciśnij Start.'],
+    `Planeta pochłania ${fmt(d.absorbed, 0)} W/m² światła, więc wysoko nad nią, w stratosferze, byłoby cieplej niż minus 43 °C. Tak ciepłego powietrza ten model nie liczy. Przyciemnij gwiazdę, odsuń planetę albo dodaj chmur, potem naciśnij Start.`],
+  'too-hot': () => ['Za gorąco dla tego modelu.',
+    `${HOT_WHERE[model.surface[hottestPixel()]]} jest cieplej niż 45 °C. Wtedy pary wodnej w powietrzu jest już tak dużo, że powietrze robi się coraz wilgotniejsze, a planeta może się zagotować. Dalej ten model nie umie liczyć. Przyciemnij gwiazdę, odsuń planetę, dodaj chmur albo zmniejsz CO2, potem naciśnij Start.`],
   'too-cold': d => d.tstrat < 125
     ? ['Za zimno dla tego modelu.',
       'Wysoko nad planetą, w stratosferze, byłoby zimniej niż minus 148 °C. Tak zimnego powietrza ten model nie liczy. Rozjaśnij gwiazdę, przysuń planetę albo zmniejsz CO2 (więcej CO2 ochładza stratosferę), potem naciśnij Start.']
@@ -381,6 +384,14 @@ const EVENT_TEXT = {
   'co2-frost': () => ['CO2 zaczyna zamarzać.',
     'Wysoko w powietrzu jest tak zimno, że CO2 zamarzałby i spadał jak śnieg. Tego ten model nie liczy. Rozjaśnij gwiazdę, przysuń planetę albo zmniejsz CO2, potem naciśnij Start.'],
 };
+// Where the warmest pixel is, for the "too hot" event: the model stops at the last state
+// within the limits, and its warmest pixel is the one that crosses 318 K.
+const HOT_WHERE = { [S.OCEAN]: 'Na oceanie', [S.VEGETATION]: 'W lesie', [S.DESERT]: 'Na pustyni', [S.BARREN]: 'Na tundrze' };
+function hottestPixel() {
+  let k = 0;
+  for (let i = 1; i < model.T.length; i++) if (model.T[i] > model.T[k]) k = i;
+  return k;
+}
 function showEvent(id) {
   const box = $('event');
   if (!id) { box.style.display = 'none'; $('play').disabled = false; return; }
@@ -389,7 +400,8 @@ function showEvent(id) {
   const s = document.createElement('strong'); s.textContent = '⚠ ' + head;
   box.append(s, document.createTextNode(body));
   box.style.display = 'block';
-  $('play').disabled = diag.events.includes('runaway');   // the sun itself is past the limit
+  // A step cannot start from a state past a limit (outside review 2026-12-20, finding 04).
+  $('play').disabled = diag.events.length > 0;
 }
 
 function setPlaying(on) {
@@ -447,7 +459,7 @@ function render() {
     ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.strokeRect(x, y, w + 2, h + 2);
     ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.strokeRect(x, y, w + 2, h + 2);
   }
-  renderStats(); renderHistory(); renderZonal(); renderTip(); renderChallenge();
+  renderStats(); renderHistory(); renderZonal(); renderTip(); renderChallenge(); renderCO2Effect();
   if ($('details-more').open) renderDetails();
 }
 function line(lat, dash) {
@@ -722,12 +734,15 @@ function setHistView(v) {
 }
 
 function renderDetails() {
+  // Past a limit the outgoing heat would come from outside the table: not shown (outside
+  // review 2026-12-20, finding 04). Sunlight and the stratosphere's temperature need no table.
+  const out = diag.events.length ? null : diag.outgoing, none = 'poza zakresem modelu';
   const rows = [
     ['Światło padające (średnio)', fmt(diag.insolation) + ' W/m²'],
     ['Pochłonięte', fmt(diag.absorbed) + ' W/m²'],
-    ['Wypromieniowane w kosmos', fmt(diag.outgoing) + ' W/m²'],
-    ['Ciepło zatrzymane przez CO2 (wobec lat 1964-1971)', fmt(diag.co2Effect, 2) + ' W/m²'],
-    ['Bilans (dodatni: planeta się ogrzewa)', fmt(diag.absorbed - diag.outgoing, 2) + ' W/m²'],
+    ['Wypromieniowane w kosmos', out === null ? none : fmt(out) + ' W/m²'],
+    ['Ciepło zatrzymane przez CO2 (wobec lat 1964-1971)', out === null || diag.co2Effect === null ? none : fmt(diag.co2Effect, 2) + ' W/m²'],
+    ['Bilans energii (dodatni: planeta pochłania więcej, niż oddaje)', out === null ? none : fmt(diag.absorbed - out, 2) + ' W/m²'],
     ['Temperatura stratosfery', fmt(diag.tstrat - P.KELVIN, 0) + ' °C'],
   ];
   const b = $('budget'); b.replaceChildren();
@@ -896,9 +911,16 @@ function setCO2(c, fromSlider) {
   co2Input.setAttribute('aria-valuetext', $('v-co2').textContent);   // the slider's own value is ln(ppm)
   stopped = null;
   evaluate();
-  const F = diag.co2Effect;   // the table's own effect at the planet's present temperatures
-  $('co2-effect').textContent = (Math.abs(F) < 0.005
-    ? `Tyle CO2, ile w latach 1964-1971 (${fmt(CO2_REF)} ppm).`
+}
+// The CO2's effect under the slider: the table's own, at the planet's present temperatures,
+// so it changes as the planet does and is written with every drawing, from the same
+// diagnostics as the details (outside review 2026-12-20, finding 03). The 1964-1971 level
+// is told by the concentration itself: a rounded effect is zero next to it too.
+function renderCO2Effect() {
+  const F = diag.co2Effect;
+  $('co2-effect').textContent = (model.co2 === CO2_REF ? `Tyle CO2, ile w latach 1964-1971 (${fmt(CO2_REF)} ppm).`
+    : diag.events.length || F === null ? 'Ile ciepła zatrzymuje CO2, tego model tu nie policzy: jest poza swoim zakresem.'
+    : Math.abs(F) < 0.005 ? 'CO2 zatrzymuje teraz prawie tyle samo ciepła, co w latach 1964-1971.'
     : `CO2 zatrzymuje teraz o ${fmt(Math.abs(F), 2)} W/m² ${F > 0 ? 'więcej' : 'mniej'} ciepła niż w latach 1964-1971.`)
     + ` Dziś: ${fmt(CO2_TODAY)} ppm.`;
 }
@@ -924,13 +946,19 @@ const NUDGE = {
 };
 const CH_LOCKED = ['reset-earth', 'reset-ocean', 'freeze-all', 'co2-model', 'co2-today'];
 const SLIDERS = ['lum', 'dist', 'tilt', 'cloud', 'co2'];
-let run = null, chBest = {}, moved = [], askToken = 0, before = null;
-try { chBest = JSON.parse(localStorage.getItem('planeta-wyzwania')) || {}; } catch (_) { /* a sandbox without storage: this visit only */ }
+// Records are kept with the rules' version (C.RULES); records won under other rules are shown
+// apart, as archived, and never compared with new ones (outside review 2026-12-20, finding 11).
+let run = null, chBest = {}, chOld = {}, moved = [], askToken = 0, before = null;
+try {
+  const raw = JSON.parse(localStorage.getItem('planeta-wyzwania')) || {};
+  if (raw.rules === C.RULES) { chBest = raw.best || {}; chOld = raw.old || {}; }
+  else chOld = Object.assign({}, raw.old || {}, raw.rules ? raw.best : raw);   // the first records had no version
+} catch (_) { /* a sandbox without storage: this visit only */ }
 
 function saveBest(ch, score) {
   if (!C.isBetter(ch, score, chBest[ch.id])) return;
   chBest[ch.id] = score;
-  try { localStorage.setItem('planeta-wyzwania', JSON.stringify(chBest)); } catch (_) { /* as above */ }
+  try { localStorage.setItem('planeta-wyzwania', JSON.stringify({ rules: C.RULES, best: chBest, old: chOld })); } catch (_) { /* as above */ }
   renderChallengeList();
 }
 function renderChallengeList() {
@@ -942,6 +970,12 @@ function renderChallengeList() {
     if (chBest[ch.id] !== undefined) {
       const s = document.createElement('span');
       s.className = 'ch-best'; s.textContent = '✓ ' + ch.scoreText(chBest[ch.id]);
+      btn.append(s);
+    }
+    if (chOld[ch.id] !== undefined) {
+      const s = document.createElement('span');
+      s.className = 'ch-old'; s.textContent = 'dawniej ' + ch.scoreText(chOld[ch.id]);
+      s.title = 'Wynik z wcześniejszej wersji modelu. Nie liczy się do rekordu.';
       btn.append(s);
     }
     btn.addEventListener('click', () => startChallenge(ch));
@@ -1074,12 +1108,30 @@ function observeChallenge() {
   }
   if (!run.lost && wasLost) $('ch-result').hidden = true;
   if (ch.start.month && dt !== P.YEAR && run.calm(model)) setStep(true);   // the race is over
+  if (run.pending) confirmAloud();
+}
+// The model's check of a settled-looking planet (C.Run.confirmed), spread over frames as the
+// search is, so the page keeps moving; the win waits for it (outside review 2026-12-20, finding 08).
+let checking = null;   // the run whose check is under way
+function confirmAloud() {
+  if (!run || !run.pending || checking === run) return;
+  const r = checking = run;
+  const slice = () => {
+    if (run !== r) { checking = null; return; }
+    if (!r.pending || r.confirmWork(20)) { checking = null; observeChallenge(); dirty = true; return; }
+    setTimeout(slice, 0);
+  };
+  setTimeout(slice, 0);
 }
 function renderChallenge() {
   if (!run) return;
   const next = run.ch.next && !run.lost ? run.ch.next(run, model, diag, !playing) : null;   // the step still to do
+  const verdict = run.lost ? null : run.verdictNow(model, diag);
   const status = run.lost ? '' : next ? ' ' + next
     : model.time === 0 && !playing ? ' Naciśnij Start, żeby popłynął czas.'
+    : verdict === 'checking' ? ' Planeta wygląda na ustaloną. Model sprawdza, czy tak zostanie...'
+    : verdict === 'refused' ? ' Planeta wygląda na ustaloną, ale model sprawdził dalej: tak nie zostanie.'
+    : verdict === 'undecided' ? ' Planeta zmienia się tak powoli, że model nie rozstrzygnął, czy tak zostanie.'
     : run.isSettled(model) ? ' Planeta się ustaliła.'
     : run.calm(model) ? ' Planeta prawie się nie zmienia, ale jeszcze się nie ustaliła.' : ' Planeta jeszcze się zmienia.';
   $('ch-live').textContent = run.ch.live(run, model, diag) + status;

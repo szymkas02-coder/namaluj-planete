@@ -33,27 +33,63 @@ const f = (x, d = 2) => x.toFixed(d);
 }
 
 // 1. Energy budget closes every step, on a painted planet with all four surfaces,
-// from a warm and from a frozen start (so ice forms and melts on the way).
+// from a warm and from a frozen start (so ice forms and melts on the way). The heat stored
+// is checked on its own too: summed over the run it must equal the change of the planet's
+// heat content H, the integral of the heat capacity, written here from the formula
+// (ocean H(T) = (Co + Cl) T / 2 + (Co - Cl) b ln cosh((T - Tmid) / b) / 2, land Cl T;
+// outside review of 2026-12-20, finding 02: a step that stores C(T0) (T1 - T0) misses it).
+function heatContent(m) {
+  const p = PARAMS, Co = p.C_OCEAN, Cl = p.C_LAND, b = p.ICE_T_WIDTH;
+  let s = 0;
+  for (let k = 0; k < m.grid.n; k++) {
+    const T = m.T[k], a = m.grid.area[Math.floor(k / m.grid.nx)];
+    s += a * (m.surface[k] === SURFACE.OCEAN ? (Co + Cl) * T / 2 + (Co - Cl) * b * Math.log(Math.cosh((T - p.ICE_T_MID) / b)) / 2 : Cl * T);
+  }
+  return s / (4 * Math.PI);   // J/m2, planet mean
+}
 {
   const nx = 72, ny = 36, surface = new Uint8Array(nx * ny);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++)
     surface[j * nx + i] = (Math.floor(i / 9) + Math.floor(j / 6)) % 4;
-  let worst = 0, steps = 0, lin = 0;
+  let worst = 0, steps = 0, worstH = 0, evals = 0, factors = 0;
   const lines = [];
+  // The formula against Simpson's rule on the capacity itself, C = Co + f (Cl - Co).
+  let worstQ = 0;
+  for (const [a, b] of [[-40, 25], [-10, -3], [-5.15, 0], [20, 30], [-120, -60]]) {
+    const one = t => heatContent({ grid: { n: 1, nx: 1, area: [4 * Math.PI] }, T: [t], surface: [SURFACE.OCEAN] });
+    const C = T => PARAMS.C_OCEAN + P.iceFraction(T) * (PARAMS.C_LAND - PARAMS.C_OCEAN), N = 2000, h = (b - a) / N;
+    let q = C(a) + C(b);
+    for (let i = 1; i < N; i++) q += (i % 2 ? 4 : 2) * C(a + i * h);
+    worstQ = Math.max(worstQ, Math.abs(one(b) - one(a) - q * h / 3) / Math.abs(q * h / 3));
+  }
   for (const start of [25, -40]) {
-    const m = new Model({ surface, initialT: start, cloud: 0.5 });
+    const m = new Model({ surface, initialT: start, cloud: 0.5 }), H0 = heatContent(m);
+    let stored = 0;
     for (let s = 0; s < 400; s++) {
-      m.step(s < 300 ? YEAR / 12 : 5 * YEAR);
+      const dt = s < 300 ? YEAR / 12 : 5 * YEAR;
+      m.step(dt);
+      stored += m.lastBudget.stored * dt;
       worst = Math.max(worst, Math.abs(m.lastBudget.residual));
-      lin = Math.max(lin, Math.abs(m.lastBudget.linearization));
+      evals = Math.max(evals, m.lastBudget.evaluations); factors = Math.max(factors, m.lastBudget.factors);
       steps++;
     }
-    const d = m.diagnostics();
-    lines.push(`start ${start} C: after ${f(m.time / YEAR, 0)} years mean ${f(d.meanT)} C, ice cover ${f(d.iceCover, 3)}, net at top ${m.lastBudget.net.toExponential(1)} W/m2`);
+    const d = m.diagnostics(), dH = heatContent(m) - H0, gap = Math.abs(stored - dH) / m.time;
+    worstH = Math.max(worstH, gap);
+    lines.push(`start ${start} C: after ${f(m.time / YEAR, 0)} years mean ${f(d.meanT)} C, ice cover ${f(d.iceCover, 3)}, net at top ${m.lastBudget.net.toExponential(1)} W/m2; ` +
+      `heat content changed ${f(dH / 1e9, 4)} GJ/m2, the steps stored ${f(stored / 1e9, 4)} GJ/m2 (${gap.toExponential(1)} W/m2 over the run)`);
   }
-  lines.unshift(`${steps} steps, largest |stored - net| ${worst.toExponential(1)} W/m2; ` +
-    `outgoing heat at the new state against the step's straight line: at most ${lin.toExponential(1)} W/m2 (time-step error, zero at equilibrium)`);
-  report('energy budget closes every step (limit 1e-9 W/m2)', worst < 1e-9, lines);
+  // One forcing given as the global number and as the same number on every pixel: the same
+  // planet, and the diagnostics' balance (absorbed - outgoing) counts both (finding 19).
+  const byGlobal = new Model({ initialT: 15, forcing: 4 }), byPixel = new Model({ initialT: 15, localForcing: new Float64Array(nx * ny).fill(4) });
+  byGlobal.spinUp(YEAR, 1e-8, 5000); byPixel.spinUp(YEAR, 1e-8, 5000);
+  let forcingGap = 0;
+  for (let k = 0; k < nx * ny; k++) forcingGap = Math.max(forcingGap, Math.abs(byGlobal.T[k] - byPixel.T[k]));
+  const dg = byGlobal.diagnostics(), dp = byPixel.diagnostics();
+  const forcingOk = forcingGap < 1e-6 && Math.abs(dp.forcing - 4) < 1e-12 && Math.abs((dp.absorbed - dp.outgoing) - (dg.absorbed - dg.outgoing)) < 1e-6 && Math.abs(dp.absorbed - dp.outgoing) < 1e-6;
+  lines.push(`a forcing of 4 W/m2, global or on every pixel: temperatures within ${forcingGap.toExponential(1)} C, balance ${(dg.absorbed - dg.outgoing).toExponential(1)} and ${(dp.absorbed - dp.outgoing).toExponential(1)} W/m2, forcing read back ${f(dp.forcing, 3)}`);
+  lines.unshift(`${steps} steps, largest |stored - net| ${worst.toExponential(1)} W/m2; at most ${evals} evaluations and ${factors} factors in a step; ` +
+    `the heat content's formula against Simpson's rule on the capacity: ${worstQ.toExponential(1)} relative`);
+  report('energy budget closes every step, and the heat stored is the heat content\'s change (limits 1e-9 W/m2)', worst < 1e-9 && worstH < 1e-9 && worstQ < 1e-9 && forcingOk, lines);
 }
 
 // 2. Uniform planet against the exact solution (North et al. 1981 eqs. 27-31):
@@ -193,7 +229,8 @@ function northernHalf(m, zonal) {
 // 318 K without clouds at 2000 ppm (without clouds at C0 the moist transport keeps every
 // pixel below it, 2026-12-20); a stratosphere above 230 K at once under 1.4 x Sun without clouds;
 // under the page's dimmest star (0.5 x Sun at 1.6 AU) a pixel below 150 K, CO2 frost at
-// 2000 ppm, and at 1290 ppm the CO2-cooled stratosphere below the table's 125 K.
+// 2000 ppm, and at 645 ppm the CO2-cooled stratosphere below the table's 125 K (at 1290 ppm
+// CO2 frost comes first, with steps of 1/768 year too; 2026-12-20, the full step).
 function playUntilEvent(opts, years = 300) {
   const m = new Model(Object.assign({ initialT: 15 }, opts));
   for (let y = 1; y <= years; y++) {
@@ -210,7 +247,7 @@ function playUntilEvent(opts, years = 300) {
     ['no clouds, 2000 ppm', { cloud: 0, co2: 2000 }, 'too-hot', d => d.maxT + P.KELVIN <= 318],
     ['dimmest star', { solarConstant: dim }, 'too-cold', d => d.minT + P.KELVIN >= 150],
     ['dimmest star, 2000 ppm', { solarConstant: dim, co2: 2000 }, 'co2-frost', d => d.minFrost >= 0],
-    ['dimmest star, 1290 ppm', { solarConstant: dim, co2: 1290 }, 'too-cold', d => d.tstrat >= 125 && d.minFrost >= 0],
+    ['dimmest star, 645 ppm', { solarConstant: dim, co2: 645 }, 'too-cold', d => d.tstrat >= 125 && d.minFrost >= 0],
   ];
   let ok = e.events.length === 0 && bright.events.includes('runaway') && bright.tstrat > 230;
   const lines = [`Earth's clouds and sun: absorbed ${f(e.absorbed, 1)} W/m2, mean ${f(e.meanT)} C, stratosphere ${f(e.tstrat, 1)} K, events [${e.events}]`,
@@ -224,12 +261,76 @@ function playUntilEvent(opts, years = 300) {
   report('events at the table\'s edges stop the run in a valid state', ok, lines);
 }
 
-// 7. The ice brush temperature: 99% ice on Spiegel's ramp, and the ramp inverts exactly.
+// 7. The ice brush: its temperature is 99% ice on Spiegel's ramp (the ramp inverts
+// exactly), and ice painted on a settled warm ocean melts back with no false event (outside
+// review of 2026-12-20, finding 01: the step taken as a straight line from the cold pixel
+// carried it past 318 K within 16 days). The page's small, medium and large brush (sizes
+// 0, 1, 3) at 2.5 N, played one year as the page does, with 1-year and 1-month steps and
+// against 1/192-year steps: no event, the warmest pixel never above the settled planet's by
+// more than 0.05 C, and the year's end within 0.05 C of the short steps'.
 {
   const T = P.iceTemperature(0.99);
-  report('ice brush temperature inverts the ice ramp', Math.abs(P.iceFraction(T) - 0.99) < 1e-12, [
-    `99% ice at ${f(T, 2)} C`,
-  ]);
+  const base = new Model({ initialT: 15 });
+  base.spinUp(YEAR, 1e-7, 5000);
+  const before = base.diagnostics().maxT;
+  const lines = [`99% ice at ${f(T, 2)} C; settled ocean planet: warmest pixel ${f(before, 3)} C`];
+  let ok = Math.abs(P.iceFraction(T) - 0.99) < 1e-12;
+  const nx = base.grid.nx, j0 = 18, i0 = 30;   // row 18: 0-5 N
+  for (const size of [0, 1, 3]) {
+    const painted = Float64Array.from(base.T);
+    let pixels = 0;
+    for (let dj = -size; dj <= size; dj++) for (let di = -size; di <= size; di++) {
+      if (di * di + dj * dj > size * size + size) continue;
+      painted[(j0 + dj) * nx + ((i0 + di) % nx + nx) % nx] = T; pixels++;
+    }
+    const play = div => {
+      const m = new Model({ initialT: painted });
+      m._band.set(base._band); m._factorDt = base._factorDt;   // the page keeps the model, and its factor
+      let peak = -Infinity, event = null;
+      for (let s = 0; s < div && !event; s++) {
+        event = m.stepWithinLimits(YEAR / div).event;
+        peak = Math.max(peak, m.diagnostics().maxT);
+      }
+      return { div, event, peak, end: m.diagnostics().maxT, at: m.T[j0 * nx + i0] };
+    };
+    const ref = play(192), runs = [play(1), play(12), ref];
+    for (const r of runs) ok &&= r.event === null && r.peak <= before + 0.05 && Math.abs(r.end - ref.end) <= 0.05;
+    lines.push(`brush ${size} (${pixels} pixels): ` + runs.map(r => `1/${r.div} yr: ${r.event ?? 'no event'}, warmest ${f(r.peak, 3)} C, ` +
+      `at the year's end ${f(r.end, 3)} C, painted centre ${f(r.at, 2)} C`).join('; '));
+  }
+  // Large jumps from the solver's review (2026-12-20), which once made the step fail to
+  // converge: a hot ocean stopped at "too hot", then the ice brush; the Earth preset settled,
+  // frozen over and put under a 1.5 or 2 x Sun star. Each must step or stop at a limit, in a
+  // valid state, never throw.
+  let jumps = 0, failed = 0;
+  const brushAt = (T, j0, i0, size) => {
+    for (let dj = -size; dj <= size; dj++) for (let di = -size; di <= size; di++) {
+      if (di * di + dj * dj > size * size + size) continue;
+      const j = j0 + dj; if (j >= 0 && j < 36) T[j * 72 + ((i0 + di) % 72 + 72) % 72] = Math.min(T[j * 72 + ((i0 + di) % 72 + 72) % 72], P.iceTemperature(0.99));
+    }
+  };
+  const tryRun = (m, dt, steps) => {
+    jumps++;
+    try { for (let s = 0; s < steps; s++) if (m.stepWithinLimits(dt).event) break; if (m.diagnostics().events.length) failed++; }
+    catch (e) { failed++; lines.push(`FAILED: ${e.message}`); }
+  };
+  for (const S of [1.2, 1.3]) for (const [j0, i0] of [[9, 36], [0, 10]]) for (const size of [0, 3]) {
+    const hot = new Model({ initialT: 15, solarConstant: S * PARAMS.S0_EARTH });
+    for (let y = 0; y < 400; y++) if (hot.stepWithinLimits(YEAR).event) break;
+    brushAt(hot.T, j0, i0, size);
+    tryRun(hot, size ? YEAR / 12 : YEAR, 6);
+  }
+  const e = Earth.earthPreset(SURFACE), earth = new Model({ surface: e.surface, initialT: Array.from(e.iceSheet, s => s ? T : 14.9) });
+  for (let y = 0; y < 150; y++) earth.stepWithinLimits(YEAR);
+  for (const S of [1.5, 2]) for (const tilt of [70, 90]) for (const cloud of [0, 1]) {
+    const m = new Model({ surface: e.surface, initialT: earth.T.map(t => Math.min(t, T)), solarConstant: S * PARAMS.S0_EARTH, obliquity: tilt, cloud });
+    m._band.set(earth._band); m._factorDt = earth._factorDt;
+    if (m.diagnostics().events.length) continue;   // Start is off there
+    tryRun(m, YEAR, 6);
+  }
+  ok &&= failed === 0;
+  lines.push(`large jumps: ${jumps} runs (a hot ocean stopped at "too hot", then the ice brush; the Earth preset frozen over under a 1.5 or 2 x Sun star), ${failed} failed or ended past a limit`);
+  report('the ice brush: its temperature inverts the ice ramp; ice painted on a warm ocean melts with no false event; large jumps step or stop', ok, lines);
 }
 
 // 8. The CO2's effect. Etminan et al. 2016's formula (kept as the reference) against the
@@ -317,18 +418,24 @@ function playUntilEvent(opts, years = 300) {
   ]);
 }
 
-// 12. The table's edges over its whole range (surface 150-318 K by 1 K, CO2 at the nodes
-// and between them in ln CO2, Tstrat 125-230 K by 2.5 K): below 318 K the clear sky never
-// gives off more than 2 sigma 230^4 = 317.4 W/m2, the heat a stratosphere at the 230 K top
-// needs (SCOPE.md §Amendments, session 10), so a planet past it must heat past 318 K; and
-// the outgoing heat rises with the surface temperature, clear and with Earth's clouds (a
-// slope of zero or less would be the runaway event).
+// 12. The table over its whole range (surface 150-318 K by 1 K, CO2 at the nodes and between
+// them in ln CO2, Tstrat 125-230 K by 2.5 K): below 318 K the clear sky never gives off more
+// than 2 sigma 230^4 = 317.4 W/m2, the heat a stratosphere at the 230 K top needs at C0
+// (SCOPE.md §Amendments, session 10); the outgoing heat rises with the surface temperature,
+// clear and with Earth's clouds (a slope of zero or less would be the runaway event); and the
+// trapped heat is zero up to the cloud top, max(220 K, Tstrat), and not below zero above it
+// (outside review 2026-12-20, finding 15). Reported, from finding 05: the stop at the 230 K
+// top comes at an absorbed 2 sigma (230 + k log2(C/C0))^4, which moves with CO2; where that
+// is below the most the clear sky gives off at the top, it is the table's limit, not a
+// runaway (the page's text says so; the table gains Tstrat nodes above 230 K, TODO.md).
 {
   const p = PARAMS, ts = Array.from({ length: 169 }, (_, i) => 150 + i);
   const lnc = P.OLR_TABLE.co2.map(Math.log), co2s = [];
   for (let i = 0; i < lnc.length; i++) { co2s.push(Math.exp(lnc[i])); if (i < lnc.length - 1) co2s.push(Math.exp((lnc[i] + lnc[i + 1]) / 2)); }
   co2s[co2s.length - 1] = 2000;
+  const tsFine = Array.from({ length: 337 }, (_, i) => 150 + i / 2);   // the trap rule between nodes too
   let maxClear = { v: -Infinity }, minClearSlope = { v: Infinity }, minAllSlope = { v: Infinity };
+  let trapBelowTop = { v: 0 }, trapAbove = { v: Infinity };
   for (const c of co2s) for (let s = 125; s <= 230; s += 2.5) {
     P.tableAt(ts, c, s).forEach(([cl, dcl, , dtr], i) => {
       const at = `Ts ${ts[i]} K, ${f(c, 1)} ppm, Tstrat ${s} K`;
@@ -336,12 +443,26 @@ function playUntilEvent(opts, years = 300) {
       if (dcl < minClearSlope.v) minClearSlope = { v: dcl, at };
       if (dcl - p.COVER * dtr < minAllSlope.v) minAllSlope = { v: dcl - p.COVER * dtr, at };
     });
+    const top = Math.max(P.OLR_TABLE.anvil, s);
+    P.tableAt(tsFine, c, s).forEach(([, , tr], i) => {
+      const at = `Ts ${tsFine[i]} K, ${f(c, 1)} ppm, Tstrat ${s} K`;
+      if (tsFine[i] <= top) { if (Math.abs(tr) > Math.abs(trapBelowTop.v)) trapBelowTop = { v: tr, at }; }
+      else if (tr < trapAbove.v) trapAbove = { v: tr, at };
+    });
   }
   const limit = 2 * p.SIGMA * 230 ** 4;
-  report('the table\'s edges: clear sky below 317.4 W/m2, outgoing heat rising with temperature', maxClear.v < limit && minClearSlope.v > 0 && minAllSlope.v > 0, [
-    `${co2s.length} CO2 values x 43 Tstrat values x 169 surface temperatures`,
+  const ends = [p.CO2_MIN, p.CO2_REF, p.CO2_MAX].map(c => {
+    const edge = 2 * p.SIGMA * (230 + p.STRAT_COOLING * Math.log2(c / p.CO2_REF)) ** 4;
+    const most = Math.max(...P.tableAt(ts, c, 230).map(r => r[0]));
+    return `${c} ppm: stop at ${f(edge)} W/m2 absorbed, clear sky at the top gives off at most ${f(most)} W/m2 below 318 K (${edge < most ? 'the table\'s limit' : 'a planet past it heats past 318 K'})`;
+  });
+  report('the table: clear sky below 317.4 W/m2, outgoing heat rising with temperature, trapped heat zero up to the cloud top',
+    maxClear.v < limit && minClearSlope.v > 0 && minAllSlope.v > 0 && trapBelowTop.v === 0 && trapAbove.v >= 0, [
+    `${co2s.length} CO2 values x 43 Tstrat values x 169 surface temperatures (the trap at 337)`,
     `largest clear-sky OLR ${f(maxClear.v)} W/m2 at ${maxClear.at} (limit ${f(limit)})`,
     `smallest slope: clear ${f(minClearSlope.v, 3)} W/m2/K at ${minClearSlope.at}; with Earth's clouds ${f(minAllSlope.v, 3)} at ${minAllSlope.at}`,
+    `trapped heat: largest |value| at or below the cloud top ${trapBelowTop.v}${trapBelowTop.at ? ' at ' + trapBelowTop.at : ''}; smallest above it ${f(trapAbove.v, 4)} W/m2 at ${trapAbove.at}`,
+    ...ends,
   ]);
 }
 
@@ -349,7 +470,8 @@ function playUntilEvent(opts, years = 300) {
 // year: doing nothing never wins; a real solution wins, with the score the planet lived
 // through; the shortcuts a player would try do not pay; a planet lingering just past a tipping
 // point is not called settled; and each answer the page's search gives (long steps) holds
-// in one-year steps on both sides of the edge.
+// in one-year steps on both sides of the edge. A win that needs a settled planet waits for the
+// model's check (Run.confirmed), which the page runs in slices and this runs at once.
 {
   const C = Challenges, lines = [];
   let pass = true;
@@ -362,7 +484,9 @@ function playUntilEvent(opts, years = 300) {
   // Years as the page's Start runs them; until (optional) ends early. A limit stops the run.
   function advance(g, years, until) {
     for (let y = 0; y < years; y++) {
-      const r = g.m.stepWithinLimits(YEAR), res = g.run.observe(g.m, g.m.diagnostics());
+      const r = g.m.stepWithinLimits(YEAR), d = g.m.diagnostics();
+      let res = g.run.observe(g.m, d);
+      if (g.run.pending) { g.run.confirmWork(); res = g.run.observe(g.m, d); }
       if (res && res.improved) g.res = res;
       if (r.event || (until && until(g))) return r.event;
     }
@@ -457,6 +581,13 @@ function playUntilEvent(opts, years = 300) {
     edge.m.setCO2(490.4);   // 0.3 ppm or less under the edge (D_MOIST 0.3298; it was 442 with 0.3091)
     advance(edge, 4500, x => { sawCalm = sawCalm || x.run.calm(x.m); return x.run.lost; });
     need(sawCalm && !won(edge) && edge.run.lost, `save-ocean: 490.4 ppm looks calm (${sawCalm}), freezes in year ${f(edge.m.time / YEAR, 0)}, and is never called a win`);
+    // The false win of the outside review (2026-12-20, finding 08): at 490.45 ppm the planet
+    // looked settled in year 2064 (imbalance below the line) and froze in year 5808.
+    const ghost = begin('save-ocean');
+    let refused = false;
+    ghost.m.setCO2(490.45);
+    advance(ghost, 6500, x => { refused = refused || x.run.verdictNow(x.m, x.m.diagnostics()) === 'refused'; return x.run.lost; });
+    need(refused && !won(ghost) && ghost.run.lost, `save-ocean: 490.45 ppm looks settled, the model refuses it (${refused}), and it freezes in year ${f(ghost.m.time / YEAR, 0)} with no win`);
     const hold = begin('save-ocean');
     hold.m.setCO2(491);
     advance(hold, 1500, won);
@@ -482,7 +613,7 @@ function playUntilEvent(opts, years = 300) {
     paint(p, lat => lat < 20, 48);
     const share = C.desertShare(p.m);
     advance(p, 400, won);
-    need(won(p) && Math.abs(p.res.score - share) < 1e-9, `desert: a smaller patch across the equator wins with its own area (${f(share, 1)}%, year ${f(p.m.time / YEAR, 0)})`);
+    need(won(p) && Math.abs(p.res.score - share) < 1e-9, `desert: a compact patch across the equator, 48 columns of -20 to 20, wins with its own area (${f(share, 1)}%, year ${f(p.m.time / YEAR, 0)}; at equal area it freezes more than a band: tools/desert_patch_shapes.mjs)`);
   }
   // Pas lodu
   {
@@ -503,8 +634,10 @@ function playUntilEvent(opts, years = 300) {
   // Załam pas lodu
   {
     const g = begin('collapse');
+    const atStart = C.hasBelt(g.m), equator0 = C.iceBetween(g.m, 0, 5);
     advance(g, 40);
-    need(!won(g) && ice(g) < 0.05, `collapse: at tilt 60 nothing happens (ice ${f(100 * ice(g), 1)}%)`);
+    need(atStart && !won(g) && C.hasBelt(g.m) && ice(g) < 0.1,
+      `collapse: it starts with a belt by the belt's own rule (equator ${f(100 * equator0, 1)}%, the line 10%), and at tilt 72 nothing happens (ice ${f(100 * ice(g), 1)}%)`);
     tilt(g, 80); advance(g, 500, won);
     need(won(g) && g.res.score === 80, `collapse: tilt 80 wins with 80 (year ${f(g.m.time / YEAR, 0)})`);
     const h = begin('collapse');

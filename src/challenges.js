@@ -27,6 +27,18 @@
   const CALM_IMBALANCE = 0.05, CALM_YEARS = 30;
   const SETTLED_IMBALANCE = 0.0003, SETTLED_YEARS = 10;
   const LONG_STEP = 50 * YEAR, LONG_TOL = 2e-4, LONG_MAX = 200;   // C per step: see settle()
+  // A planet near a tipping point can look settled for thousands of years and still tip (outside
+  // review 2026-12-20, finding 08: at 490.45 ppm "Ratuj ocean" was won in year 2064 and the planet
+  // froze in year 5808). So a win that needs a settled planet waits for the model's own check: a
+  // copy in long steps must come to rest, changing by less than CONFIRM_TOL in a step, which only a
+  // stable equilibrium does (491 ppm: after 853 steps, 495 ppm: 312). A copy that freezes over,
+  // crosses a limit, or changes faster for CONFIRM_GROWING steps in a row (it is passing the
+  // tipping point: at 490.45 ppm the change sinks to 1.7e-4 C and then grows) is no win; still
+  // moving after CONFIRM_MAX steps, undecided (2026-12-20, the user's choice: the model confirms).
+  const CONFIRM_TOL = 1e-9, CONFIRM_GROWING = 100, CONFIRM_MAX = 2000;
+  // The rules' version: bump it whenever the physics or a goal line changes, so a record won under
+  // other rules is kept apart, as archived (finding 11; the page stores it with each record).
+  const RULES = '2026-12-20';
 
   const fmt = (x, d = 1) => (Math.abs(x) < 0.5 * 10 ** -d ? 0 : x).toLocaleString('pl-PL', { minimumFractionDigits: d, maximumFractionDigits: d });
   const sunShare = m => 100 * m.solarConstant / S0;
@@ -42,6 +54,24 @@
   function copyOf(m) {
     return new Model({ surface: m.surface, initialT: m.T, solarConstant: m.solarConstant, obliquity: m.obliquity, cloud: m.cloud, co2: m.co2 });
   }
+
+  // The model's check of a settled-looking planet (see CONFIRM_TOL): true if a copy comes to rest
+  // and still meets the goal there, false if not, null if undecided. Yields between long steps.
+  function* confirmSettled(ch, m) {
+    const c = copyOf(m);
+    let prev = Infinity, growing = 0;
+    for (let s = 0; s < CONFIRM_MAX; s++) {
+      const change = c.step(LONG_STEP), d = c.diagnostics();
+      if (d.events.length || d.iceCover >= FROZEN) return false;
+      if (change < CONFIRM_TOL) return ch.holds(c, d);
+      growing = change > prev ? growing + 1 : 0;
+      prev = change;
+      if (growing >= CONFIRM_GROWING) return false;
+      yield;
+    }
+    return null;
+  }
+  const now = () => typeof performance !== 'undefined' ? performance.now() : Date.now();
 
   // Share of the planet painted as desert (deserts of the map included), in %.
   function desertShare(m) {
@@ -86,7 +116,8 @@
       goal: 'Ziemia jest cała zamarznięta, choć gwiazda świeci jak dziś. Rozjaśnij gwiazdę jak najmniej, żeby lód stopniał. Potem wróć do dzisiejszego światła (1,00 × Słońce) i poczekaj, aż planeta się ustali, z lodem poniżej 20%.',
       hint: 'Kiedy lód puści, planeta szybko się nagrzewa. Jeśli oceany zrobią się za gorące, model się zatrzyma: wróć wtedy do dzisiejszego światła przyciskiem pod suwakiem i naciśnij Start.',
       start: { map: 'earth', frozen: true, sun: 1, settle: true }, levers: ['lum'], brushes: ['look'], chart: 'trail', trailX: 'sun', lowIsBetter: true,
-      check: (run, m, d) => run.isSettled(m) && atToday(m) && d.iceCover < 0.2 ? run.sunMax : null,
+      holds: (m, d) => atToday(m) && d.iceCover < 0.2,
+      check: (run, m, d) => run.confirmed(m, d) ? run.sunMax : null,
       // A button that puts the star back exactly: the slider has 1000 notches and the win 5 each way.
       back: { lever: 'lum', value: 1, label: 'Dzisiejsze światło (1,00)' },
       // What the player still has to do, said by the live line: without it a thawed planet at
@@ -112,7 +143,8 @@
       goal: 'Ta gwiazda daje 90% światła Słońca i ocean zacznie zamarzać, gdy tylko naciśniesz Start. Dodaj CO2, zanim lód dojdzie do równika. Liczy się najmniejsza ilość CO2, przy której planeta się ustali i nie zamarznie.',
       hint: 'Czas płynie tu wolniej: krok to 1 miesiąc, a gdy lód stanie, przyspieszy do 1 roku. Kiedy uratujesz ocean, możesz powoli zmniejszać CO2 i szukać granicy. Blisko niej planeta długo się waha.',
       start: { map: 'ocean', sun: 0.9, month: true }, levers: ['co2'], brushes: ['look'], lowIsBetter: true,
-      check: (run, m, d) => run.isSettled(m) && d.iceCover < 0.9 ? m.co2 : null,
+      holds: (m, d) => d.iceCover < 0.9,
+      check: (run, m, d) => run.confirmed(m, d) ? m.co2 : null,
       lost: d => d.iceCover >= FROZEN,
       scoreText: s => `${fmt(s, 0)} ppm`,
       live: (run, m, d) => `CO2: ${fmt(m.co2, 0)} ppm. Lód: ${fmt(100 * d.iceCover, 0)}%. Średnio ${fmt(d.meanT)} °C.`,
@@ -140,7 +172,8 @@
       hint: 'Poszukaj dużego nachylenia osi. Potem przyciemniaj gwiazdę. Pas trzyma się tylko w bardzo wąskim zakresie światła: przyciemniaj po 0,001 i za każdym razem czekaj, aż planeta się ustali. O krok za daleko zamarznie cała planeta.',
       start: { map: 'ocean', sun: 1, settle: true }, levers: ['lum', 'tilt'], brushes: ['look'], view: 'temp',
       // to 0.1 points, so that a belt still creeping by a hair is not a new record every year
-      check: (run, m, d) => run.isSettled(m) && d.iceCover < 0.5 && hasBelt(m) ? Math.round(1000 * d.iceCover) / 10 : null,
+      holds: (m, d) => d.iceCover < 0.5 && hasBelt(m),
+      check: (run, m, d) => run.confirmed(m, d) ? Math.round(1000 * d.iceCover) / 10 : null,
       scoreText: s => `${fmt(s)}% lodu`,
       live: (run, m, d) => `Lód: przy równiku ${fmt(100 * iceBetween(m, 0, 5), 0)}%, przy biegunach ${fmt(100 * iceBetween(m, 80, 90), 0)}%, razem ${fmt(100 * d.iceCover)}% planety.`,
       winText: (run, m, d, s) => `Pas lodu się trzyma, ${fmt(s)}% planety! Przy tak dużym nachyleniu osi bieguny dostają w ciągu roku więcej światła niż równik, więc to równik marznie pierwszy. Spróbuj utrzymać więcej lodu.`,
@@ -151,13 +184,15 @@
       id: 'collapse', title: 'Załam pas lodu',
       goal: 'Ta planeta ma wąski pas lodu przy równiku, a jej gwiazda daje 92% światła Słońca. Przechylaj oś i znajdź najmniejsze nachylenie, przy którym pas się załamie i zamarznie cała planeta. Liczy się największe nachylenie, przy którym płynął czas.',
       hint: 'Blisko granicy planeta długo się waha. Lód rośnie bardzo wolno, a potem wszystko dzieje się naraz. Nie spiesz się.',
-      start: { map: 'ocean', sun: 0.92, tilt: 60, settle: true }, levers: ['tilt'], brushes: ['look'], view: 'temp', lowIsBetter: true,
+      // tilt 72: the first whole degree with a belt by hasBelt at this star, 10.1% ice at the equator
+      // (outside review 2026-12-20, finding 09: at tilt 60 it was 1.4%; the user's choice)
+      start: { map: 'ocean', sun: 0.92, tilt: 72, settle: true }, levers: ['tilt'], brushes: ['look'], view: 'temp', lowIsBetter: true,
       check: (run, m, d) => d.iceCover >= FROZEN ? run.tiltMax : null,
       scoreText: s => `${fmt(s)}°`,
       live: (run, m, d) => `Nachylenie: teraz ${fmt(m.obliquity)}°, najwięcej ${fmt(run.tiltMax)}°. Lód: ${fmt(100 * d.iceCover)}%.`,
       winText: (run, m, d, s) => `Załamał się przy ${fmt(s)}°! Większy pas odbija więcej światła, więc równik jest jeszcze zimniejszy i pas rośnie dalej. Blisko granicy to ochłodzenie prawie równoważy to, że zimniejsza planeta oddaje mniej ciepła w kosmos, dlatego tak długo się waha.`,
       answer: {
-        set: (m, v) => m.setSun(m.solarConstant, v), lo: 60, hi: 90, tol: 0.1, pastAtLo: false,
+        set: (m, v) => m.setSun(m.solarConstant, v), lo: 72, hi: 90, tol: 0.1, pastAtLo: false,
         past: d => d.iceCover >= FROZEN,
         text: v => `Model sprawdził to sam: pas załamuje się powyżej około ${fmt(v)}°.`,
       },
@@ -195,6 +230,8 @@
       this.iceMin = d.iceCover;
       this.key = null;
       this.calmFrom = this.settledFrom = m.time;
+      this.pending = null;   // the model's check under way (confirmed)
+      this.verdict = null;   // its answer, for one settled spell
     }
 
     // The map was painted: the planet has to show again that it has settled.
@@ -203,6 +240,36 @@
     // Both ask about the inputs as they are now: a slider moved while time stands still counts.
     calm(m) { return this.key === inputsOf(m) && m.time - this.calmFrom >= CALM_YEARS * YEAR; }
     isSettled(m) { return this.key === inputsOf(m) && m.time - this.settledFrom >= SETTLED_YEARS * YEAR; }
+
+    // Settled, meeting the goal, and confirmed by the model (confirmSettled). The first time in a
+    // settled spell (same inputs, settled since the same year) it leaves the check in this.pending
+    // for the caller to run (the page in slices, the checks at once: confirmWork) and says no.
+    confirmed(m, d) {
+      if (!this.isSettled(m) || !this.ch.holds(m, d)) return false;
+      const spell = this.key + '@' + this.settledFrom;
+      if (this.verdict && this.verdict.spell === spell) return this.verdict.ok === true;
+      if (!this.pending || this.pending.spell !== spell) this.pending = { spell, gen: confirmSettled(this.ch, m) };
+      return false;
+    }
+    // Runs the pending check for up to ms milliseconds (all of it by default). True once decided.
+    confirmWork(ms = Infinity) {
+      const p = this.pending;
+      if (!p) return true;
+      const t0 = now();
+      let r;
+      do r = p.gen.next(); while (!r.done && now() - t0 < ms);
+      if (!r.done) return false;
+      this.pending = null;
+      this.verdict = { spell: p.spell, ok: r.value };
+      return true;
+    }
+    // For the live line: 'checking', 'confirmed', 'refused', 'undecided', or null (nothing asked).
+    verdictNow(m, d) {
+      if (!this.ch.holds || !this.isSettled(m) || !this.ch.holds(m, d)) return null;
+      const spell = this.key + '@' + this.settledFrom;
+      if (this.verdict && this.verdict.spell === spell) return this.verdict.ok === true ? 'confirmed' : this.verdict.ok === false ? 'refused' : 'undecided';
+      return 'checking';
+    }
 
     // After each step of the model. Returns { score, improved } when the goal is met, else null.
     observe(m, d) {
@@ -215,6 +282,7 @@
       if (changed || imbalance >= CALM_IMBALANCE) this.calmFrom = m.time;
       if (changed || imbalance >= SETTLED_IMBALANCE) this.settledFrom = m.time;
       this.key = key;
+      if (this.pending && this.pending.spell !== key + '@' + this.settledFrom) this.pending = null;   // a new spell
       this.lost = !!this.ch.lost && this.ch.lost(d);
       const score = this.ch.check(this, m, d);
       if (score === null) return null;
@@ -262,5 +330,5 @@
     for (;;) { const r = g.next(); if (r.done) return r.value; }
   }
 
-  return { LIST, FROZEN, startModel, Run, askModel, answerNow, isBetter, desertShare, iceBetween, hasBelt, settle };
+  return { LIST, FROZEN, RULES, startModel, Run, askModel, answerNow, isBetter, desertShare, iceBetween, hasBelt, settle };
 });
